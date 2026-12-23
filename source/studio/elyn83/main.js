@@ -34,7 +34,7 @@ const physics=secondaryMotion(),motor=headMotion()
 const feed=$('feed'),sampleIrises=createIrisSampler(feed)
 let cameraCal=createCalibration(),exposure=-1,closingTimer=0,lastFrameGap=250,eyeReadout=''
 const appleMobile=/iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
-const tuning={eyeBias:0,gazeGain:1.25,mouthGain:1.15,smileGain:1.35,ios:appleMobile}
+const tuning={eyeBias:0,gazeGain:.90,gazeStability:.68,mouthGain:1.15,smileGain:1.35,ios:appleMobile}
 const faceHold=()=>Math.max(1800,Math.min(3000,lastFrameGap*3+200))
 let settings={zoom:1,mesh:false,hidden:[]},mode='demo',expression='neutral',paused=false,blink=true,
  pose={...rest},manual={...rest},follow={x:0,y:0},clock=0,lastFrame=0,lastHud=-1,render,drag=null,
@@ -113,7 +113,7 @@ function setExpression(id){
 }
 function reset(){
  mic.stop();setMode('manual');clock=0;blink=true;settings.zoom=1
- settings.mesh=false;settings.hidden=[];physics.reset();motor.reset()
+ settings.mesh=false;settings.hidden=[];settings.hideSclera=false;settings.hideIris=false;$('eye-white').checked=true;$('eye-iris').checked=true;physics.reset();motor.reset()
  manual={...rest};pose={...rest};head={...rest}
  setExpression('neutral');choosePose('home');syncLayers();hud()
 }
@@ -129,8 +129,10 @@ function showLayers(keys,show){
 }
 function buildControls(){
  const control=$('capture-controls'),iosToggle=$('ios-eye-mode')
+ $('eye-white').onchange=()=>{settings.hideSclera=!$('eye-white').checked;lastDraw=null}
+ $('eye-iris').onchange=()=>{settings.hideIris=!$('eye-iris').checked;lastDraw=null}
  iosToggle.checked=tuning.ios;iosToggle.onchange=()=>{tuning.ios=iosToggle.checked}
- for(const [key,label,min,max] of [['eyeBias','闭眼灵敏度',-15,25],['gazeGain','视线灵敏度',50,220],['mouthGain','开口幅度',50,180],['smileGain','笑容幅度',50,220]]){
+ for(const [key,label,min,max] of [['eyeBias','闭眼灵敏度',-15,25],['gazeGain','视线灵敏度',40,180],['gazeStability','视线稳定度',0,100],['mouthGain','开口幅度',50,180],['smileGain','笑容幅度',50,220]]){
   const row=document.createElement('label'),slider=document.createElement('input'),out=document.createElement('output')
   slider.type='range';slider.min=min;slider.max=max;slider.step=1;slider.value=Math.round(tuning[key]*100)
   slider.setAttribute('aria-label',label)
@@ -326,7 +328,7 @@ function advance(dt,now,sample,mouthOpen){
    if(k==='sway'||k==='pendulum')continue
    if(driven&&(k==='yaw'||k==='pitch'||k==='tilt'))continue
    if(mode==='camera'&&source&&((k==='open'||k==='round')&&target[k]===0||k.startsWith('shut')&&target[k]===1)){pose[k]=target[k];continue}
-   const speed=mode==='camera'&&k.startsWith('shut')?85:mode==='camera'&&k.startsWith('look')?(Math.abs(target[k]-pose[k])>.27?38:14):mode==='camera'&&(k==='open'||k==='round'||k==='smile'||k.startsWith('lip')||k.startsWith('corner')||k==='purse')?42:k.startsWith('shut')?47:k.startsWith('look')?20:k==='open'?24:mode==='demo'?18:11
+   const speed=mode==='camera'&&k.startsWith('shut')?85:mode==='camera'&&k.startsWith('look')?(Math.abs(target[k]-pose[k])>.30?31:9):mode==='camera'&&(k==='open'||k==='round'||k==='smile'||k.startsWith('lip')||k.startsWith('corner')||k==='purse')?42:k.startsWith('shut')?47:k.startsWith('look')?20:k==='open'?24:mode==='demo'?18:11
    pose[k]+=(target[k]-pose[k])*(1-Math.exp(-dt*speed))
    if(Math.abs(pose[k]-target[k])<.0001)pose[k]=target[k]
  }
@@ -342,7 +344,7 @@ let sent=-100
 function relay(now){
  if(now-sent<33)return
  sent=now
- const packet={pose,zoom:settings.zoom,hidden:settings.hidden,trackedEyes:settings.trackedEyes}
+ const packet={pose,zoom:settings.zoom,hidden:settings.hidden,trackedEyes:settings.trackedEyes,hideSclera:settings.hideSclera,hideIris:settings.hideIris}
  channel?.postMessage(packet)
  if(file||queued||location.hostname.endsWith('.github.io'))return
  queued=true
@@ -350,7 +352,7 @@ function relay(now){
 }
 function receive(packet){
  if(!packet||!Array.isArray(packet.hidden)||!Object.keys(rest).every(k=>Number.isFinite(packet.pose?.[k])))return
- pose=packet.pose;settings.trackedEyes=Boolean(packet.trackedEyes);settings.hidden=packet.hidden;settings.zoom=clamp(packet.zoom,.85,2.1)
+ pose=packet.pose;settings.trackedEyes=Boolean(packet.trackedEyes);settings.hideSclera=Boolean(packet.hideSclera);settings.hideIris=Boolean(packet.hideIris);settings.hidden=packet.hidden;settings.zoom=clamp(packet.zoom,.85,2.1)
  connected=true
 }
 // A paused or settled model can keep its composited canvas. Wake up on
@@ -375,7 +377,7 @@ function timing(now){
 }
 function paint(){
  if(lastDraw&&lastDraw.zoom===settings.zoom&&lastDraw.mesh===settings.mesh&&
-    lastDraw.trackedEyes===settings.trackedEyes&&lastDraw.hidden===settings.hidden&&fields.every(k=>Math.abs(lastDraw.pose[k]-pose[k])<1e-6))return
+    lastDraw.trackedEyes===settings.trackedEyes&&lastDraw.hideSclera===settings.hideSclera&&lastDraw.hideIris===settings.hideIris&&lastDraw.hidden===settings.hidden&&fields.every(k=>Math.abs(lastDraw.pose[k]-pose[k])<1e-6))return
  render.draw(pose,settings)
  lastDraw={...settings,pose:{...pose}}
 }

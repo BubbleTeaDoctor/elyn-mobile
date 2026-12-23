@@ -160,3 +160,17 @@ for(let i=0;i<10;i++){
 const phoneOpen=trackerPose({ParamEyeLOpen:1,ParamEyeROpen:1},{measure:{...neutral,blinkL:.1,blinkR:.12},reference:phone.reference,previous:phonePrevious,ios:true})
 assert.equal(phoneOpen.shutL,0);assert.equal(phoneOpen.shutR,0)
 console.log('PASS: iPhone-like weak aperture + calibrated raw blink stays closed and reopens')
+
+// Fixation jitter must not move the iris. A real large glance still moves
+// rapidly, and after moving it can settle at a new neutral point.
+const {stabilizeGaze}=await import('./capture.mjs')
+let stable={lookX:0,lookY:0}
+for(let i=0;i<120;i++){
+ stable=stabilizeGaze({lookX:.055*Math.sin(i),lookY:.045*Math.cos(i)},stable,.68)
+ assert.equal(stable.lookX,0);assert.equal(stable.lookY,0)
+}
+stable=stabilizeGaze({lookX:1,lookY:-.9},stable,.68)
+assert.ok(stable.lookX>.8&&stable.lookY<-.75)
+for(let i=0;i<15;i++)stable=stabilizeGaze({lookX:0,lookY:0},stable,.68)
+assert.ok(Math.abs(stable.lookX)<.12&&Math.abs(stable.lookY)<.12)
+console.log('PASS: 120 small fixation jitters rejected; deliberate glance preserved')

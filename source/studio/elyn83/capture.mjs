@@ -244,7 +244,21 @@ export function assistMouth(open,volume){
 // A calibrated, visible iris is more direct than the blendshape classifier.
 // Average the two eyes in face-local space, ignoring the closed eye on a wink.
 // The model already limits eye excursion to its painted eye sockets.
-export function captureGaze(get,{measure,reference=typical,previous,gazeGain=1.25}={},expression={}){
+// Suppress tiny frame-to-frame movements around fixation, while allowing
+// intentional eye saccades to reach a new position in a few frames.
+export function stabilizeGaze(next,previous,stability=.68){
+ if(!previous)return next
+ const filter=k=>{
+  const old=previous[k]??0,delta=next[k]-old
+  const dead=.055+.065*stability
+  if(Math.abs(next[k])<dead&&Math.abs(old)<dead)return 0
+  if(Math.abs(delta)<dead)return old
+  const response=.16+.84*ramp(dead,.45,Math.abs(delta))
+  return old+delta*response
+ }
+ return {lookX:filter('lookX'),lookY:filter('lookY')}
+}
+export function captureGaze(get,{measure,reference=typical,previous,gazeGain=1.25,gazeStability=.68}={},expression={}){
  const limit=x=>Math.max(-1,Math.min(1,x))
  const soft=(x,dead)=>Math.sign(x)*Math.max(0,Math.abs(x)-dead)
  if(expression.shutL>.78&&expression.shutR>.78&&previous){
@@ -262,7 +276,7 @@ export function captureGaze(get,{measure,reference=typical,previous,gazeGain=1.2
     aperture<Math.max(.035,.30*baseGap)||expression['shut'+side]>.77)continue
   values.push({x:x-baseX,y:y-baseY})
  }
- if(!values.length)return fallback
+ if(!values.length)return stabilizeGaze(fallback,previous,gazeStability)
  const mean=k=>values.reduce((s,v)=>s+v[k],0)/values.length
  // Use a small deadband for eye-landmark noise and retain useful small
  // motions; avoid driving the pupils against their socket at screen edges.
@@ -304,7 +318,7 @@ export function captureGaze(get,{measure,reference=typical,previous,gazeGain=1.2
  // Weak vertical offsets during strong horizontal glances tend to be
  // cross-axis leakage. Keep actual diagonal gazes when both axes agree.
  y*=1-.72*ramp(.55,1,Math.abs(x))*(1-ramp(.28,.60,Math.abs(y)))
- return {lookX:x,lookY:y}
+ return stabilizeGaze({lookX:x,lookY:y},previous,gazeStability)
 }
 
 // Continuous oral motion independent of the five painted mouth variants.

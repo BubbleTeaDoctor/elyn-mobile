@@ -8,7 +8,9 @@ export const stack=[
  'eye_l','eye_r','mouth','crown','side_l','side_r','bang_l','bang_r','glasses']
 // The right lock is dense enough to cover the full arm in the left view.
 // Pass the arm between the main lock and its thin foreground strands.
-export const drawOrder=stack.flatMap(k=>k==='crown'?['back_hair:liner',k,'glasses:l']:
+// Draw the independent brows above the cleaned upper eye patches, below hair and glasses.
+const paintStack=stack.filter(k=>!k.startsWith('brow_')).flatMap(k=>k==='eye_r'?[k,'brow_l','brow_r']:[k])
+export const drawOrder=paintStack.flatMap(k=>k==='crown'?['back_hair:liner',k,'glasses:l']:
  k==='bang_r'?['bang_r:under','glasses:r',k]:k==='glasses'?['glasses:front']:[k])
 export const variants={eye_l:['eye_l','blink_l','wide_l'],eye_r:['eye_r','blink_r','wide_r'],
  mouth:['mouth','speak','open','round','smile']}

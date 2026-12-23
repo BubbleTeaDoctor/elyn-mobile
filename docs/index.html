@@ -25,7 +25,7 @@
   <div class="live"><span id="light"></span><span id="status">正在载入</span></div>
  </section>
  <aside>
-  <header><h1>头肩工作台 <sub>V8.3 Mobile · 连续表情版</sub></h1><button id="reset" title="恢复正面中性状态 · R">复位</button></header>
+  <header><h1>头肩工作台 <sub>V8.3 Mobile · 独立眼球版</sub></h1><button id="reset" title="恢复正面中性状态 · R">复位</button></header>
   <div class="group">
    <h2>驱动方式</h2>
    <div id="modes" class="strip">
@@ -67,6 +67,7 @@
   </div>
   <div class="group">
    <h2>图层检查 <small id="count"></small></h2>
+   <div class="row"><label><input type="checkbox" id="eye-white" checked> 独立眼白</label><label><input type="checkbox" id="eye-iris" checked> 独立虹膜／瞳孔</label></div>
    <div class="row switches">
     <button data-toggle="glasses" aria-pressed="true">眼镜</button>
     <button data-toggle="pendant" aria-pressed="true">耳坠</button>
@@ -82,6 +83,6 @@
  </aside>
 </main>
 <video id="feed" hidden playsinline muted></video>
-<script src="art.js"></script><script src="app.js"></script>
+<script src="art.js"></script><script src="app.js?v=7"></script>
 <script src="mobile-install.js"></script>
 </html>
