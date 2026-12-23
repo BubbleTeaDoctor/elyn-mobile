@@ -1,4 +1,4 @@
-import {captureExpression,captureGaze} from './capture.mjs'
+import {captureExpression,captureGaze,captureMouthDetail} from './capture.mjs'
 import {skinTurn,hairTurn,skinEdges,drops,nasalBand} from './turn.mjs'
 import {frames,frameVertex,headVertex,opticalTransform,bindHead,cardinals,rigidOffset,projectFrame} from './optics.mjs'
 // Original Dot canvas, pixels, origin top left. l/r refer to SCREEN sides.
@@ -60,7 +60,7 @@ function scalp(x,y){
 const zeroCorners=Array(8).fill(0)
 export const shape=Object.freeze({ParamJawSoftness:.16,ParamFaceLength:.08})
 export const rest=Object.freeze({yaw:0,pitch:0,tilt:0,lookX:0,lookY:0,shutL:0,shutR:0,wide:0,
- browL:0,browR:0,open:0,round:0,smile:0,breath:0,sway:0,pendulum:0,body:0})
+ browL:0,browR:0,open:0,round:0,smile:0,lipWidth:0,cornerL:0,cornerR:0,lipX:0,purse:0,lipPress:0,lipUpper:0,lipLower:0,breath:0,sway:0,pendulum:0,body:0})
 export const springTypes={hair:[6.2,.78],ear:[8.7,.58],head:[14,.88]}
 export class Spring {
  constructor([w,z]){this.w=w;this.z=z;this.reset()}
@@ -362,7 +362,7 @@ export function trackerPose(t,response){
  const p={...rest,yaw:clamp(get('AngleX')/27,-1,1),pitch:clamp(get('AngleY')/19,-1,1),
  tilt:clamp(get('AngleZ')*.78,-10,10),...gaze,
  browL:clamp(get('BrowLY'),-1,1),browR:clamp(get('BrowRY'),-1,1),
- ...expression,body:clamp(get('BodyAngleX'),-12,12)}
+ ...expression,...captureMouthDetail(get,response),body:clamp(get('BodyAngleX'),-12,12)}
  return p
 }
 export function demo(t){

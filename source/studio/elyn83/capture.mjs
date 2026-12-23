@@ -44,6 +44,20 @@ function iris(points,indices,center,aspect,mirror,axes){
  if(!Number.isFinite(u)||!Number.isFinite(v)||Math.abs(u)>.52||Math.abs(v)>.45)return {}
  return {x:u*(mirror?-1:1),y:-v}
 }
+// The two commissures relative to the inner-lip centre and the face axis.
+// Positive means the corner rises. Use the full face axis so head roll
+// does not become an asymmetric expression.
+function lipCorners(points,aspect,axes,mirror){
+ const [l,r,u,d]=[61,291,13,14].map(i=>points[i])
+ if(!axes||!l||!r||!u||!d)return {}
+ const span=Math.hypot(r.x-l.x,(r.y-l.y)*aspect)
+ if(!(span>.01))return {}
+ const mid={x:(u.x+d.x)/2,y:(u.y+d.y)/2}
+ const rise=p=>((p.x-mid.x)*axes.y-(p.y-mid.y)*aspect*axes.x)/span
+ const a=rise(l),b=rise(r)
+ if(![a,b].every(x=>Number.isFinite(x)&&Math.abs(x)<.5))return {}
+ return {cornerL:mirror?b:a,cornerR:mirror?a:b}
+}
 export function measureFace(points,width,height,mirror=true,sample){
  if(!points?.length||!(width>0&&height>0))return null
  const aspect=height/width
@@ -54,7 +68,7 @@ export function measureFace(points,width,height,mirror=true,sample){
  const r=iris(points,mirror?left:right,mirror?473:468,aspect,mirror,axes)
  const m={eyeL:gap(points,mirror?right:left,aspect),eyeR:gap(points,mirror?left:right,aspect),
   irisLX:l.x,irisLY:l.y,irisRX:r.x,irisRY:r.y,
-  lip:gap(points,lips,aspect),...corners(points,aspect)}
+  lip:gap(points,lips,aspect),...corners(points,aspect),...lipCorners(points,aspect,axes,mirror)}
  if(sample&&axes&&Math.min(m.eyeL,m.eyeR)>.07&&Number.isFinite(m.irisLX)&&Number.isFinite(m.irisRX))sample(points,width,height,axes,mirror,m)
  return m
 }
@@ -144,7 +158,8 @@ function estimate(usable){
   rawLookX:quantile('rawLookX',.5),rawLookY:quantile('rawLookY',.5),
   rawSmile:quantile('rawSmile',.5),rawJaw:quantile('rawJaw',.5),
   contrastL:quantile('contrastL',.5),contrastR:quantile('contrastR',.5),
-  blinkL:quantile('blinkL',.5),blinkR:quantile('blinkR',.5),form:quantile('form',.5)}
+  blinkL:quantile('blinkL',.5),blinkR:quantile('blinkR',.5),form:quantile('form',.5),
+  ...Object.fromEntries(['cornerL','cornerR','smileL','smileR','frownL','frownR','stretch','rawPucker','rawFunnel','rawPress','rawUpper','rawLower','rawMouthX'].map(k=>[k,quantile(k,.5)]))}
 }
 export function createCalibration(){
  let history=[],reference=typical,manual=false
@@ -180,29 +195,42 @@ export function createCalibration(){
   const latest=history.at(-1)
   if(!latest||now-latest.time>1800)return false
   const candidates=history.filter(m=>latest.time-m.time<=900&&Number.isFinite(m.eyeL)&&Number.isFinite(m.eyeR)&&
-    m.eyeL<reference.eyeL*.84&&m.eyeR<reference.eyeR*.84)
+    ((m.eyeL<reference.eyeL*.90||(m.blinkL??0)>(reference.blinkL??0)+.11)&&
+     (m.eyeR<reference.eyeR*.90||(m.blinkR??0)>(reference.blinkR??0)+.11)))
   if(!candidates.length)return false
   const c=estimate(candidates)
-  reference={...reference,closedL:c.eyeL,closedR:c.eyeR};manual=true
+  reference={...reference,closedL:c.eyeL,closedR:c.eyeR,closedBlinkL:c.blinkL,closedBlinkR:c.blinkR};manual=true
   return true
  }
  return {clear,observe,calibrate,calibrateClosed,get reference(){return reference}}
 }
 
-function closure(open,gap,baseline,bias,raw,rawBase,closedGap,previous){
+function closure(open,gap,baseline,bias,raw,rawBase,closedGap,previous,down=0,closedBlink,ios=false){
  // A relaxed eye often has a substantial nonzero blink score. Give the
  // open pose a plateau without losing intermediate lids or a single wink.
  const score=1-ramp(.10,.65-bias,open)
- const blink=Number.isFinite(raw)?unit((raw-(rawBase??0))/Math.max(.22,1-(rawBase??0))):0
+ const base=rawBase??0
+ const calibratedBlink=Number.isFinite(closedBlink)&&closedBlink-base>.10
+ const blink=Number.isFinite(raw)?unit((raw-base)/Math.max(.12,calibratedBlink?closedBlink-base:1-base)):0
  if(gap==null)return Math.max(score,ramp(.25,.8,blink))
  const ratio=gap/Math.max(.04,baseline)
  // A real closed eyelid is a sustained state. The shape classifier can
  // fade on a long blink; the calibrated aperture must keep the lid shut.
- const contact=Math.min(.76,Math.max(.43,Number.isFinite(closedGap)?closedGap/baseline+.12:.43)+bias)
- const began=ratio<=contact||(ratio<.75+bias&&blink>.66)
- if(began||(previous>.96&&ratio<Math.min(.9,contact+.23)))return 1
- if(ratio>.86+bias&&blink<.55)return 0
- const lid=1-ramp(contact,.86+bias,ratio)
+ const calibrated=Number.isFinite(closedGap)&&closedGap/baseline<.90
+ const personal=calibrated?closedGap/baseline:0
+ const contact=Math.min(calibrated?.94:.76,Math.max(.43,calibrated?personal+(1-personal)*.25:.43)+bias)
+ const downComp=calibrated?0:.075*ramp(.12,.65,down)
+ // iPhone can report a small but repeatable change in blink score even
+ // when its iris/lid landmarks are incorrectly placed. Respect the
+ // user's measured closed state; never require both classifiers to agree.
+ const rawThreshold=calibratedBlink?.73:ios?.48:.66
+ const rawLimit=ios||calibratedBlink?.96:.75
+ const began=ratio<=contact-downComp||(ratio<rawLimit+bias-downComp&&blink>rawThreshold+.10*ramp(.12,.65,down))||
+  (calibratedBlink&&blink>.90&&down<.35)||(ios&&blink>.73&&down<.30)
+ const reopen=calibrated?Math.min(.98,Math.max(.86,personal+(1-personal)*.68)):.86
+ if(began||(previous>.96&&(ratio<Math.min(.97,contact+.23)||(blink>(calibratedBlink?.37:.36)&&ratio<reopen+.03))))return 1
+ if(ratio>reopen+bias&&blink<.55)return 0
+ const lid=(1-ramp(contact-downComp,Math.max(contact+.04,reopen+bias-downComp),ratio))*(1-(calibrated?0:.35*ramp(.10,.65,down)*(1-ramp(.25,.70,blink))*ramp(.27,.43,ratio)))
  // Trust visible contact and reopening even when the score lags a blink.
  // In the middle of a blink both observations help locate the eyelid.
  const weight=.08+.65*lid*(1-lid)
@@ -239,7 +267,17 @@ export function captureGaze(get,{measure,reference=typical,previous,gazeGain=1.2
  // Use a small deadband for eye-landmark noise and retain useful small
  // motions; avoid driving the pupils against their socket at screen edges.
  const fused=(k,raw,dead,travel)=>{
-  const shift=mean(k),geom=Math.sign(shift)*Math.tanh(Math.abs(soft(shift,dead))/travel)*gazeGain
+  const diff=values.length===2?Math.abs(values[0][k]-values[1][k]):0
+  const key=k==='x'?'lookX':'lookY'
+  const opposite=values.length===2&&values[0][k]*values[1][k]<0
+  // Reflections or a hidden iris can send one eye in the wrong direction.
+  // For a conflict, require corroboration instead of averaging a false glance.
+  if(opposite&&diff>.035){
+   const corroborated=values.filter(v=>v[k]*raw>0&&Math.abs(v[k])>dead)
+   if(Math.abs(raw)>.27&&corroborated.length===1)return limit(raw*.8)
+   return (previous?.[key]??0)*.65
+  }
+  const shift=mean(k),geom=Math.sign(shift)*Math.tanh(Math.abs(soft(shift,dead+.23*Math.max(0,diff-.025)))/travel)*gazeGain
   // If the model's iris centre is nearly stationary, the raw eye-look
   // classifier provides an independent directional cue. Never reverse
   // a clearly measured glance on the strength of a noisy score.
@@ -254,17 +292,52 @@ export function captureGaze(get,{measure,reference=typical,previous,gazeGain=1.2
  const cL=measure?.contrastL-reference.contrastL,cR=measure?.contrastR-reference.contrastR
  if(Number.isFinite(cL)&&Number.isFinite(cR)&&cL*cR>0){
   const sign=Math.sign(cL),signal=Math.min(Math.abs(cL),Math.abs(cR))
-  const cue=sign*Math.tanh(Math.max(0,signal-.017)/(sign>0?.046:.075))*gazeGain
-  const weight=1-.75*Math.abs(x)
+  const cue=sign*Math.tanh(Math.max(0,signal-.025)/(sign>0?.055:.085))*gazeGain
+  // Pixel contrast is a secondary cue, and can drift with reflections,
+  // head turns, or lighting. Require matched open apertures and stable
+  // face orientation; don't let contrast overwhelm a confident eye glance.
+  const matched=Math.abs((measure.eyeL/reference.eyeL)-(measure.eyeR/reference.eyeR))<.32
+  const poseWeight=1-ramp(9,24,Math.abs(get('AngleX')))
+  const weight=(1-.85*Math.abs(x))*poseWeight*(matched?1:.15)
   if(y*cue>=0||Math.abs(y)<.18)y=limit(y+cue*weight*(1-Math.abs(y)))
  }
+ // Weak vertical offsets during strong horizontal glances tend to be
+ // cross-axis leakage. Keep actual diagonal gazes when both axes agree.
+ y*=1-.72*ramp(.55,1,Math.abs(x))*(1-ramp(.28,.60,Math.abs(y)))
  return {lookX:x,lookY:y}
 }
 
-export function captureExpression(get,{measure,reference=typical,previous,eyeBias=0,mouthGain=1.15,roundGain=1,smileGain=1.35}={}){
+// Continuous oral motion independent of the five painted mouth variants.
+// Shapes are calibrated relative to the person's neutral mouth: a naturally
+// narrow mouth or an asymmetric rest position must not become a pout.
+export function captureMouthDetail(get,{measure:m,reference:r=typical}={}){
+ const signed=x=>Math.max(-1,Math.min(1,x))
+ const delta=k=>Number.isFinite(m?.[k])?m[k]-(r[k]??0):0
+ const positive=(key,lo,hi)=>ramp(lo,hi,delta(key))
+ const yaw=Math.abs(get('AngleX'))
+ const geomWeight=1-ramp(12,27,yaw)
+ const visualWidth=r.width&&m?.width?signed((m.width/r.width-1)*7.2)*geomWeight:0
+ const stretch=positive('stretch',.025,.42),purse=Math.max(positive('rawPucker',.035,.42),.72*ramp(.18,.8,-visualWidth)*(1-ramp(.035,.14,m?.lip??0)))
+ const narrow=Math.max(purse,.65*positive('rawFunnel',.06,.65))
+ const width=signed(Math.abs(visualWidth)>.13?visualWidth*.78+.22*(stretch-narrow):(stretch-narrow)*.86+visualWidth*.3)
+ const corner=side=>{
+  const geom=Number.isFinite(r['corner'+side])?signed(delta('corner'+side)*15)*geomWeight:0
+  const scored=positive('smile'+side,.025,.55)-positive('frown'+side,.035,.55)
+  if(geom*scored>=0)return signed(Math.sign(geom+scored)*Math.max(Math.abs(geom),Math.abs(scored)))
+  return signed(.65*scored+.35*geom)
+ }
+ const sideward=Number.isFinite(m?.rawMouthX)?signed(delta('rawMouthX')*2.6):signed(get('MouthX')*1.5)
+ return {lipWidth:width,cornerL:corner('L'),cornerR:corner('R'),lipX:sideward,
+  purse,lipPress:Math.max(positive('rawPress',.035,.72),unit(get('MouthPress')*.65)),
+  lipUpper:Math.max(positive('rawUpper',.04,.60),unit(get('MouthUpperUp')*.65)),
+  lipLower:Math.max(positive('rawLower',.04,.60),unit(get('MouthLowerDown')*.65))}
+}
+
+export function captureExpression(get,{measure,reference=typical,previous,eyeBias=0,mouthGain=1.15,roundGain=1,smileGain=1.35,ios=false}={}){
  const l=get('EyeLOpen',1),r=get('EyeROpen',1)
- const shutL=closure(l,measure?.eyeL,reference.eyeL,eyeBias,measure?.blinkL,reference.blinkL,reference.closedL,previous?.shutL)
- const shutR=closure(r,measure?.eyeR,reference.eyeR,eyeBias,measure?.blinkR,reference.blinkR,reference.closedR,previous?.shutR)
+ const down=Math.max(0,-(Number.isFinite(measure?.rawLookY)?measure.rawLookY-(reference.rawLookY??0):get('EyeBallY')))
+ const shutL=closure(l,measure?.eyeL,reference.eyeL,eyeBias,measure?.blinkL,reference.blinkL,reference.closedL,previous?.shutL,down,reference.closedBlinkL,ios)
+ const shutR=closure(r,measure?.eyeR,reference.eyeR,eyeBias,measure?.blinkR,reference.blinkR,reference.closedR,previous?.shutR,down,reference.closedBlinkR,ios)
  const wide=unit((Math.min(l,r)-1.025)*4)*(1-Math.max(shutL,shutR))
 
  // A jaw can move behind closed lips. Prefer the inner-lip gap for the
@@ -274,12 +347,14 @@ export function captureExpression(get,{measure,reference=typical,previous,eyeBia
  const jaw=unit((get('MouthOpenY')-.018)*1.12+reveal)
  let amount=jaw*(1-press)
  if(measure?.lip!=null){
-  const gap=Math.max(0,measure.lip-reference.lip)
+  const span=reference.width&&measure?.width?Math.max(.75,Math.min(1.25,measure.width/reference.width)):1
+  const gap=Math.max(0,measure.lip*span-reference.lip)
   // Resolve a small speaking gap before jawOpen starts to rise. A soft
   // shoulder at the top avoids turning every stressed vowel into full A.
-  const aperture=1-(1-unit((gap-.007)/.30))**2.1
-  const seal=ramp(.007,.036,gap)
-  amount=seal*(.78*aperture+.22*jaw)*(1-.65*press*(1-ramp(.035,.13,gap)))
+  const aperture=1-(1-unit((gap-.004)/.26))**2.1
+  const seal=ramp(.004,.021,gap)
+  const rawJaw=Number.isFinite(measure?.rawJaw)?unit((measure.rawJaw-(reference.rawJaw??0))*1.35):0
+  amount=seal*Math.max(.78*aperture+.22*jaw,.73*rawJaw)*(1-.65*press*(1-ramp(.035,.13,gap)))
  }
  const open=unit(amount*mouthGain)
  // The painted O already has a visible opening. A full O at rest would

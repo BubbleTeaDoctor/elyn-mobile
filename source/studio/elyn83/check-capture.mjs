@@ -110,3 +110,53 @@ const smilingOpen=mixContours(lipAtlas(),[0,1,0,0],1)
 assert.ok(contourAt(smilingOpen,5,0)[0]<contourAt(neutralOpen,5,0)[0]-7)
 assert.deepEqual(contourAt(smilingOpen,5,.5),contourAt(neutralOpen,5,.5))
 console.log('PASS: sustained blink across slow frames, custom closed calibration, reopen, closed/open smile and independent corner lift')
+
+// Expanded shape controls remain independent, continuous, and bounded.
+const gr={...gcal.reference,rawLookX:0,rawLookY:0}
+const conflict={...gm(gazePoints(.04,-.025)),irisLX:gr.irisLX+.13,irisRX:gr.irisRX-.10,rawLookX:0,rawLookY:0}
+const conflictPose=trackerPose({},{measure:conflict,reference:gr,previous:rest})
+assert.ok(Math.abs(conflictPose.lookX)<.05,'single-reflection contradictory irises do not jump')
+const glanceDown=trackerPose({},{measure:{...measure(.085,.085),rawLookY:-.9,blinkL:.1,blinkR:.1},reference:{...reference,rawLookY:0}})
+assert.ok(glanceDown.shutL<.95&&glanceDown.shutR<.95,'downward gaze not classified as fully shut')
+const n={...neutral,rawSmile:.05,smileL:.05,smileR:.05,rawPucker:.07,rawPress:.03,rawMouthX:0,cornerL:0,cornerR:0}
+const mp=(m)=>trackerPose({},{measure:{...n,...m},reference:{...reference,...n}})
+const lipPurse=mp({width:n.width*.78,rawPucker:.78})
+assert.ok(lipPurse.purse>.85&&lipPurse.lipWidth<-.65&&lipPurse.open===0)
+const lipPress=mp({rawPress:.9})
+assert.ok(lipPress.lipPress>.9&&lipPress.open===0)
+const frown=mp({frownL:.9,frownR:.8,cornerL:-.08,cornerR:-.08})
+assert.ok(frown.cornerL<-.8&&frown.cornerR<-.8&&frown.open===0)
+const smirk=mp({smileL:.85,cornerL:.08,rawMouthX:-.5})
+assert.ok(smirk.cornerL>.8&&Math.abs(smirk.cornerR)<.05&&smirk.lipX<-.8)
+const spread=mp({width:n.width*1.2,stretch:.7,rawUpper:.7,rawLower:.7,lip:.09})
+assert.ok(spread.lipWidth>.65&&spread.lipUpper>.85&&spread.lipLower>.85&&spread.open>.20)
+const {mouthWeights}=await import('./render.mjs')
+let cases=0
+for(const open of [0,.15,.55,1])for(const w of [-1,0,1])for(const l of [-1,0,1])for(const r of [-1,0,1])for(const x of [-1,0,1])for(const purse of [0,1])for(const press of [0,1]){
+ const p={...rest,open,lipWidth:w,cornerL:l,cornerR:r,lipX:x,purse,lipPress:press,lipUpper:1,lipLower:1}
+ const a=mixContours(lipAtlas(),mouthWeights(p),0,p)
+ assert.ok(a[100]>=557&&a[101]<=718&&a[101]-a[100]>55)
+ for(let i=0;i<=32;i++){
+  const [u,v]=contourAt(a,5,i/32)
+  assert.ok(Number.isFinite(u)&&Number.isFinite(v)&&v>u&&u>705&&v<807)
+  if(!open)assert.ok(v-u<4,'closed mouth cannot be opened by other controls')
+ }
+ cases++
+}
+console.log('PASS: false-gaze rejection, downward gaze, purse, press, frown, one-sided grin, spread, upper and lower lip; bounds across',cases,'combined oral shapes')
+
+// iPhone-like weak geometry but consistently separable scalar blink signal.
+const phone=createCalibration()
+for(let i=0;i<6;i++)phone.observe({...neutral,blinkL:.10,blinkR:.12},i*90,i,{ParamMouthForm:0})
+assert.ok(phone.calibrate(470))
+let phonePrevious=rest
+const weakClosed={...measure(.184,.184),blinkL:.48,blinkR:.50}
+for(let i=0;i<6;i++)phone.observe(weakClosed,900+i*160,i+10)
+assert.ok(phone.calibrateClosed(1750),'closed calibration accepts a clear raw blink even with nearly open landmark gap')
+for(let i=0;i<10;i++){
+ phonePrevious=trackerPose({ParamEyeLOpen:1,ParamEyeROpen:1},{measure:weakClosed,reference:phone.reference,previous:phonePrevious,ios:true})
+ assert.equal(phonePrevious.shutL,1);assert.equal(phonePrevious.shutR,1)
+}
+const phoneOpen=trackerPose({ParamEyeLOpen:1,ParamEyeROpen:1},{measure:{...neutral,blinkL:.1,blinkR:.12},reference:phone.reference,previous:phonePrevious,ios:true})
+assert.equal(phoneOpen.shutL,0);assert.equal(phoneOpen.shutR,0)
+console.log('PASS: iPhone-like weak aperture + calibrated raw blink stays closed and reopens')

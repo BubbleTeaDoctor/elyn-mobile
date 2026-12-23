@@ -503,7 +503,18 @@ export class WebcamFaceTracker {
     this.rawExpression = {blinkL:config.mirror?blinkR:blinkL,blinkR:config.mirror?blinkL:blinkR,
       rawSmile:((bs.mouthSmileLeft??0)+(bs.mouthSmileRight??0))/2,
       rawFrown:((bs.mouthFrownLeft??0)+(bs.mouthFrownRight??0))/2,
-      rawJaw:bs.jawOpen??0,rawLookX:((lookOutR-lookInR)+(lookInL-lookOutL))*.95*(config.mirror?1:-1),
+      rawJaw:bs.jawOpen??0,
+      smileL:bs[config.mirror?'mouthSmileRight':'mouthSmileLeft']??0,
+      smileR:bs[config.mirror?'mouthSmileLeft':'mouthSmileRight']??0,
+      frownL:bs[config.mirror?'mouthFrownRight':'mouthFrownLeft']??0,
+      frownR:bs[config.mirror?'mouthFrownLeft':'mouthFrownRight']??0,
+      stretch:((bs.mouthStretchLeft??0)+(bs.mouthStretchRight??0))/2,
+      rawPucker:bs.mouthPucker??0,rawFunnel:bs.mouthFunnel??0,
+      rawPress:((bs.mouthPressLeft??0)+(bs.mouthPressRight??0))/2,
+      rawUpper:((bs.mouthUpperUpLeft??0)+(bs.mouthUpperUpRight??0))/2,
+      rawLower:((bs.mouthLowerDownLeft??0)+(bs.mouthLowerDownRight??0))/2,
+      rawMouthX:((bs.mouthRight??0)-(bs.mouthLeft??0))*(config.mirror?1:-1),
+      rawLookX:((lookOutR-lookInR)+(lookInL-lookOutL))*.95*(config.mirror?1:-1),
       rawLookY:(lookUp-lookDown)*1.35};
 
     const eyeGaze = computeEyeAndGazeParams({

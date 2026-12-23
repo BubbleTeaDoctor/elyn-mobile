@@ -61,7 +61,7 @@ const fragment=`#version 300 es
 precision highp float;
 uniform sampler2D art0,art1,art2,art3,art4;
 uniform vec4 pose;
-uniform vec4 rect,eye,mouth,tint,skinRect;
+uniform vec4 rect,eye,mouth,tint,skinRect,lipDetail;
 uniform float jawLine[${jawSamples}];
 uniform int mode;
 in vec2 rest;
@@ -258,7 +258,14 @@ vec2 lips(int form,float u,vec2 target){
   vec2 span=atlas[10*form];
   vec2 change=contour(form,u)-target;
   float t=clamp((rest.y-target.x)/(target.y-target.x),0.,1.);
-  return uv(vec2(mix(span.x,span.y,u),rest.y+mix(change.x,change.y,t)));
+  float dy=rest.y+mix(change.x,change.y,t);
+  // Contact/pressure and pucker affect the painted lip thickness outside
+  // the oral aperture while preserving the original texture and highlights.
+  float outer=rest.y<target.x?rest.y-target.x:max(0.,rest.y-target.y);
+  float thickness=1.+.35*lipDetail.x-.24*lipDetail.y;
+  float taper=1.-smoothstep(8.,24.,abs(outer));
+  dy+=outer*(thickness-1.)*taper*sin(3.14159*clamp(u,0.,1.));
+  return uv(vec2(mix(span.x,span.y,u),dy));
 }
 vec4 paintMouth(){
   vec2 span=atlas[50];
@@ -338,6 +345,32 @@ vec4 paintEye(){
   float covered=smoothstep(.025,.32,closed)*(1.-smoothstep(lid-5.,lid+2.,rest.y))*shape;
   return mix(opened,texture(art1,uv(blink)),max(mixLid,covered));
 }
+// The face and eye textures still contain fragments of the original
+// painted eyebrows. Retouch these two narrow curves at draw time using
+// adjacent skin, without changing any source artwork or the moving brows.
+float browCentre(vec2 p){
+ bool right=p.x>627.;
+ float x=right?1254.-p.x:p.x;
+ return right?511.+.23*(x-518.):512.+.24*(x-525.);
+}
+float browResidue(vec2 p){
+ bool right=p.x>627.;
+ float x=right?1254.-p.x:p.x;
+ float span=smoothstep(488.,513.,x)*(1.-smoothstep(604.,619.,x));
+ float centre=browCentre(p);
+ return span*(1.-smoothstep(9.,18.,abs(p.y-centre)));
+}
+vec4 cleanBrowBed(vec4 c){
+ float amount=browResidue(rest);
+ if(amount<.001)return c;
+ float centre=browCentre(rest);
+ float t=clamp((rest.y-centre+23.)/46.,0.,1.);
+ vec4 above=texture(art0,uv(vec2(rest.x,centre-23.)));
+ vec4 below=texture(art0,uv(vec2(rest.x,centre+23.)));
+ vec3 skin=mix(above.rgb,below.rgb,t);
+ c.rgb=mix(c.rgb,skin,amount);
+ return c;
+}
 void main(){
   if(mode==4){color=tint;return;}
   if(mode==7){color=templeHair();return;}
@@ -346,6 +379,10 @@ void main(){
   else if(mode==1||mode==2)c=paintEye();
   else if(mode==11)c=pinna();
   else c=texture(art0,uv(rest));
+  if(mode==10)c=cleanBrowBed(c);
+  // The eye cutouts overlap precisely the old eyebrow curve. Fade only
+  // that strip into the cleaned face beneath it, not the eyelid or lashes.
+  if(mode==1||mode==2)c*=1.-browResidue(rest);
   if((mode==6||mode==13)&&rest.x<332.&&rest.y>485.&&rest.y<610.){
     // The original ear cut leaves a few disconnected pixels and two
     // blunt fibre ends. Keep the continuous strand below the cutout.
@@ -465,7 +502,7 @@ export async function init(canvas,manifest,progress){
  g.linkProgram(program)
  if(!g.getProgramParameter(program,g.LINK_STATUS))throw Error(g.getProgramInfoLog(program))
  g.useProgram(program)
- const U=Object.fromEntries('pose face physical view mode rect skinRect eye mouth tint optics mounts'.split(' ').map(n=>[n,g.getUniformLocation(program,n)]))
+ const U=Object.fromEntries('pose face physical view mode rect skinRect eye mouth tint optics mounts lipDetail'.split(' ').map(n=>[n,g.getUniformLocation(program,n)]))
  U.atlas=g.getUniformLocation(program,'atlas[0]')
  const lipMap=lipAtlas()
  U.jawLine=g.getUniformLocation(program,'jawLine[0]')
@@ -509,7 +546,10 @@ export async function init(canvas,manifest,progress){
   g.uniform4fv(U.mounts,model.mounts)
   const blend=mouthWeights(p)
   g.uniform4fv(U.mouth,blend)
-  g.uniform2fv(U.atlas,mixContours(lipMap,blend,settings.trackedEyes?clamp(p.smile)*(1-clamp(p.round)):0))
+  const hasDetail=['lipWidth','cornerL','cornerR','lipX','purse','lipPress','lipUpper','lipLower'].some(k=>Math.abs(p[k]??0)>.001)
+  const detail=settings.trackedEyes||hasDetail?p:null
+  g.uniform4f(U.lipDetail,detail?.lipPress??0,detail?.purse??0,detail?.lipUpper??0,detail?.lipLower??0)
+  g.uniform2fv(U.atlas,mixContours(lipMap,blend,settings.trackedEyes?clamp(p.smile)*(1-clamp(p.round)):0,detail))
   g.uniform1fv(U.jawLine,contactLine(p,model,jaw))
   for(const {part,section,offset,count} of passes){
    const n=part.name

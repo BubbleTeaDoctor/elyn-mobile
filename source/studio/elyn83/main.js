@@ -25,12 +25,16 @@ const groups={glasses:['glasses'],pendant:['pendant_l','pendant_r'],fringe:['ban
 const poses={home:[0,0],left:[-1,0],right:[1,0],up:[0,1],down:[0,-1],
  ul:[-1,1],ur:[1,1],dl:[-1,-1],dr:[1,-1]}
 const eqs={neutral:{},smile:{smile:1,browL:.19,browR:.12},wink:{shutR:1,smile:.8,browL:.32},
- closed:{shutL:1,shutR:1},surprise:{wide:1,browL:1,browR:1,open:.29},a:{open:1},o:{round:1,open:.12}}
+ closed:{shutL:1,shutR:1},surprise:{wide:1,browL:1,browR:1,open:.29},a:{open:1},o:{round:1,open:.12},
+  pout:{purse:.95,lipWidth:-.7},press:{lipPress:1,lipWidth:.12},
+  frown:{cornerL:-.8,cornerR:-.8,browL:-.1,browR:-.1},smirk:{cornerL:.95,cornerR:-.15,lipX:-.3},
+  ee:{open:.30,lipWidth:1,cornerL:.48,cornerR:.48,lipUpper:.45}}
 const face=new WebcamFaceTracker(),mic=new AudioLipSyncAnalyzer(),tracking=createDefaultTrackingConfig()
 const physics=secondaryMotion(),motor=headMotion()
 const feed=$('feed'),sampleIrises=createIrisSampler(feed)
-let cameraCal=createCalibration(),exposure=-1,closingTimer=0,lastFrameGap=250
-const tuning={eyeBias:0,gazeGain:1.25,mouthGain:1.15,smileGain:1.35}
+let cameraCal=createCalibration(),exposure=-1,closingTimer=0,lastFrameGap=250,eyeReadout=''
+const appleMobile=/iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
+const tuning={eyeBias:0,gazeGain:1.25,mouthGain:1.15,smileGain:1.35,ios:appleMobile}
 const faceHold=()=>Math.max(1800,Math.min(3000,lastFrameGap*3+200))
 let settings={zoom:1,mesh:false,hidden:[]},mode='demo',expression='neutral',paused=false,blink=true,
  pose={...rest},manual={...rest},follow={x:0,y:0},clock=0,lastFrame=0,lastHud=-1,render,drag=null,
@@ -124,7 +128,8 @@ function showLayers(keys,show){
  settings.hidden=[...hidden];syncLayers()
 }
 function buildControls(){
- const control=$('capture-controls')
+ const control=$('capture-controls'),iosToggle=$('ios-eye-mode')
+ iosToggle.checked=tuning.ios;iosToggle.onchange=()=>{tuning.ios=iosToggle.checked}
  for(const [key,label,min,max] of [['eyeBias','闭眼灵敏度',-15,25],['gazeGain','视线灵敏度',50,220],['mouthGain','开口幅度',50,180],['smileGain','笑容幅度',50,220]]){
   const row=document.createElement('label'),slider=document.createElement('input'),out=document.createElement('output')
   slider.type='range';slider.min=min;slider.max=max;slider.step=1;slider.value=Math.round(tuning[key]*100)
@@ -228,7 +233,8 @@ function point(e){
 }
 function hud(){
  if(cast)return
- if(mode==='camera')labelText($('capture-meter'),'视线 '+Math.round(pose.lookX*100)+' / '+Math.round(pose.lookY*100)+' · 闭眼 '+Math.round(pose.shutL*100)+' / '+Math.round(pose.shutR*100)+' · 开口 '+Math.round(pose.open*100)+' · 笑 '+Math.round(pose.smile*100))
+ if(mode==='camera')labelText($('eye-readout'),eyeReadout)
+ if(mode==='camera')labelText($('capture-meter'),'视线 '+Math.round(pose.lookX*100)+' / '+Math.round(pose.lookY*100)+' · 闭眼 '+Math.round(pose.shutL*100)+' / '+Math.round(pose.shutR*100)+' · 开口 '+Math.round(pose.open*100)+' · 笑 '+Math.round(pose.smile*100)+' · 唇宽 '+Math.round(pose.lipWidth*100)+' · 嘴角 '+Math.round(pose.cornerL*100)+' / '+Math.round(pose.cornerR*100))
  labelText($('pause'),paused?'继续':'暂停')
  const status=paused?'已暂停':mode==='camera'?(source?'面捕已连接':'寻找面部'):{demo:'动作演示',follow:'指针跟随',manual:'手动调姿（限幅）',inspect:'左右巡检',corners:'四角巡检',sweep:'对角巡检'}[mode]
  labelText($('status'),viewing?'Dot 原画 · '+({left:'向左',right:'向右',home:'正面'})[viewing]:status)
@@ -290,6 +296,11 @@ function advance(dt,now,sample,mouthOpen){
     exposure=feed.currentTime
     const geometry=measureFace(face.getLandmarks(),feed.videoWidth,feed.videoHeight,tracking.mirror,sampleIrises)
     const measure=geometry?{...geometry,...face.getRawExpression()}:null
+    if(measure){
+     const ref=cameraCal.reference
+     const ratio=(v,b)=>Number.isFinite(v)&&b>0?Math.round(v/b*100):'--'
+     eyeReadout='原始眼睑 '+ratio(measure.eyeL,ref.eyeL)+' / '+ratio(measure.eyeR,ref.eyeR)+' · 眨眼评分 '+Math.round((measure.blinkL??0)*100)+' / '+Math.round((measure.blinkR??0)*100)
+    }
     if(lastSeen>=0)lastFrameGap=Math.max(15,Math.min(1200,now-lastSeen))
     if(cameraCal.observe(measure,now,exposure,params))labelText($('hint'),'已自动适配双眼和闭唇。正视镜头点校准正面可进一步修正。')
     head=trackerPose(params,{...tuning,measure,reference:cameraCal.reference,previous:head});lastSeen=now
@@ -315,7 +326,7 @@ function advance(dt,now,sample,mouthOpen){
    if(k==='sway'||k==='pendulum')continue
    if(driven&&(k==='yaw'||k==='pitch'||k==='tilt'))continue
    if(mode==='camera'&&source&&((k==='open'||k==='round')&&target[k]===0||k.startsWith('shut')&&target[k]===1)){pose[k]=target[k];continue}
-   const speed=mode==='camera'&&k.startsWith('shut')?85:mode==='camera'&&k.startsWith('look')?48:mode==='camera'&&(k==='open'||k==='round'||k==='smile')?42:k.startsWith('shut')?47:k.startsWith('look')?20:k==='open'?24:mode==='demo'?18:11
+   const speed=mode==='camera'&&k.startsWith('shut')?85:mode==='camera'&&k.startsWith('look')?(Math.abs(target[k]-pose[k])>.27?38:14):mode==='camera'&&(k==='open'||k==='round'||k==='smile'||k.startsWith('lip')||k.startsWith('corner')||k==='purse')?42:k.startsWith('shut')?47:k.startsWith('look')?20:k==='open'?24:mode==='demo'?18:11
    pose[k]+=(target[k]-pose[k])*(1-Math.exp(-dt*speed))
    if(Math.abs(pose[k]-target[k])<.0001)pose[k]=target[k]
  }

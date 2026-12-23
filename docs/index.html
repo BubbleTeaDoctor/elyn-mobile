@@ -25,7 +25,7 @@
   <div class="live"><span id="light"></span><span id="status">正在载入</span></div>
  </section>
  <aside>
-  <header><h1>头肩工作台 <sub>V8.3 Mobile · 面捕增强版</sub></h1><button id="reset" title="恢复正面中性状态 · R">复位</button></header>
+  <header><h1>头肩工作台 <sub>V8.3 Mobile · 连续表情版</sub></h1><button id="reset" title="恢复正面中性状态 · R">复位</button></header>
   <div class="group">
    <h2>驱动方式</h2>
    <div id="modes" class="strip">
@@ -33,10 +33,10 @@
    </div>
    <div class="mobile-install" role="status"><span id="mobile-cache">正在准备离线资源…</span><button id="install-mobile" hidden>安装到桌面</button></div><p id="hint">拖动人物转头，双击回正。空格暂停。</p>
    <div class="row"><button id="audio" aria-pressed="false">麦克风口型</button><button id="calibrate" hidden>校准正面</button><button id="blink" aria-pressed="true">自动眨眼</button></div>
-   <details id="face-tuning" hidden><summary>面捕灵敏度与闭眼校准</summary><div id="capture-controls"></div>
+   <details id="face-tuning" hidden><summary>面捕灵敏度与闭眼校准</summary><div id="capture-controls"></div><label class="ios-eye"><input type="checkbox" id="ios-eye-mode"> iPhone 闭眼识别增强</label>
     <div class="row"><button id="calibrate-closed">闭眼校准（3秒）</button></div>
     <p>先校准正面。再点闭眼校准并闭眼三秒。可分别调整视线、闭眼、开口和笑容灵敏度。</p>
-    <p id="capture-calibration-status" role="status"></p><p id="capture-meter" role="status"></p>
+    <p id="capture-calibration-status" role="status"></p><p id="capture-meter" role="status"></p><p id="eye-readout"></p>
    </details>
   </div>
   <div class="group">
@@ -44,6 +44,7 @@
    <div class="express">
     <button data-exp="neutral" aria-pressed="true">自然</button><button data-exp="smile">浅笑</button><button data-exp="wink">眨单眼</button><button data-exp="closed">闭眼</button>
     <button data-exp="surprise">惊讶</button><button data-exp="a">张口 A</button><button data-exp="o">圆唇 O</button>
+    <button data-exp="pout">撅嘴 U</button><button data-exp="press">抿嘴 M</button><button data-exp="frown">嘴角下压</button><button data-exp="smirk">单侧嘴角</button><button data-exp="ee">咧嘴 E</button>
    </div>
   </div>
   <div class="group">
