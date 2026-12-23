@@ -33,31 +33,102 @@ function corners(points,aspect){
 }
 // Project each iris onto its own eye-corner axis, not the camera frame.
 // This removes scale, image aspect and head roll from the eye movement.
-function iris(points,indices,center,aspect,mirror){
+function iris(points,indices,center,aspect,mirror,axes){
  const [a,b]=indices.map(i=>points[i]),c=points[center]
  if(!a||!b||!c)return {}
  const dx=b.x-a.x,dy=(b.y-a.y)*aspect,span=dx*dx+dy*dy
  if(!(span>1e-5))return {}
  const x=c.x-(a.x+b.x)/2,y=(c.y-(a.y+b.y)/2)*aspect
- const u=(x*dx+y*dy)/span,v=(y*dx-x*dy)/span
+ const length=Math.sqrt(span),ax=axes?.x??dx/length,ay=axes?.y??dy/length
+ const u=(x*ax+y*ay)/length,v=(y*ax-x*ay)/length
  if(!Number.isFinite(u)||!Number.isFinite(v)||Math.abs(u)>.52||Math.abs(v)>.45)return {}
  return {x:u*(mirror?-1:1),y:-v}
 }
-export function measureFace(points,width,height,mirror=true){
+export function measureFace(points,width,height,mirror=true,sample){
  if(!points?.length||!(width>0&&height>0))return null
  const aspect=height/width
  // Use the same side assignment as computeEyeAndGazeParams.
- const l=iris(points,mirror?right:left,mirror?468:473,aspect,mirror)
- const r=iris(points,mirror?left:right,mirror?473:468,aspect,mirror)
- return {eyeL:gap(points,mirror?right:left,aspect),eyeR:gap(points,mirror?left:right,aspect),
+ const ax=points[263]?.x-points[33]?.x,ay=(points[263]?.y-points[33]?.y)*aspect
+ const len=Math.hypot(ax,ay),axes=len>.01?{x:ax/len,y:ay/len}:null
+ const l=iris(points,mirror?right:left,mirror?468:473,aspect,mirror,axes)
+ const r=iris(points,mirror?left:right,mirror?473:468,aspect,mirror,axes)
+ const m={eyeL:gap(points,mirror?right:left,aspect),eyeR:gap(points,mirror?left:right,aspect),
   irisLX:l.x,irisLY:l.y,irisRX:r.x,irisRY:r.y,
   lip:gap(points,lips,aspect),...corners(points,aspect)}
+ if(sample&&axes&&Math.min(m.eyeL,m.eyeR)>.07&&Number.isFinite(m.irisLX)&&Number.isFinite(m.irisRX))sample(points,width,height,axes,mirror,m)
+ return m
+}
+
+// At a shallow vertical angle the tracker can place the iris almost at
+// the centre of the visible slit. Compare the lower iris with the adjacent
+// sclera in each eye. Only two scalar contrasts per eye enter calibration.
+function eyeContrast(pixels,offset,pupil,row){
+ const band=(cx,half)=>{
+  let sum=0,weight=0
+  for(let j=Math.max(0,Math.floor(row-5));j<Math.min(32,row+5);j++){
+   const wy=Math.max(0,5-Math.abs(j+.5-row))
+   for(let k=Math.max(0,Math.floor(cx-half));k<Math.min(48,cx+half);k++){
+    const w=wy*Math.max(0,half-Math.abs(k+.5-cx))
+    sum+=w*pixels[4*(j*96+offset+k)+1]
+    weight+=w
+   }
+  }
+  return sum/weight
+ }
+ const low=25+band(11,5),high=25+band(37,5)
+ return {vertical:Math.log((25+band(pupil,8))/(.5*(low+high))),horizontal:Math.log(high/low)}
+}
+export function createIrisSampler(video){
+ let ctx,disabled=false
+ return (points,width,height,axes,mirror,m)=>{
+  if(disabled)return
+  const patches=[]
+  for(const pair of [right,left]){
+   const [a,b,,,t,l]=pair.map(i=>points[i])
+   const span=Math.hypot((a.x-b.x)*width,(a.y-b.y)*height)
+   if(!(span>=18))return
+   const x=.5*(a.x+b.x)*width,y=.5*(a.y+b.y)*height
+   const c=48*axes.x/span,s=48*axes.y/span
+   const row=20+((.38*t.y+.62*l.y)*height-y)*c-((.38*t.x+.62*l.x)*width-x)*s
+   const side=(pair===right)===mirror?'L':'R'
+   const pupil=24+(mirror?-48:48)*m['iris'+side+'X']
+   if(!(row>=5&&row<=27&&pupil>=8&&pupil<=40))return
+   const offset=patches.length*48
+   patches.push({c,s,tx:offset+24-c*x-s*y,ty:20+s*x-c*y,offset,pupil,row,side})
+  }
+  try{
+   if(!ctx){
+    const canvas=document.createElement('canvas')
+    canvas.width=96;canvas.height=32
+    ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true})
+    if(!ctx){disabled=true;return}
+   }
+   for(const {offset,c,s,tx,ty} of patches){
+    ctx.save()
+    try{
+     ctx.beginPath();ctx.rect(offset,0,48,32);ctx.clip()
+     ctx.setTransform(c,-s,s,c,tx,ty)
+     ctx.drawImage(video,0,0)
+    }finally{ctx.restore()}
+   }
+   const {data}=ctx.getImageData(0,0,96,32)
+   for(const {offset,pupil,row,side} of patches){
+    const {vertical,horizontal}=eyeContrast(data,offset,pupil,row)
+    m['contrast'+side]=vertical
+    m['balance'+side]=mirror?horizontal:-horizontal
+   }
+  }catch(e){
+   // A restricted canvas or a temporarily unavailable frame must not stop
+   // normal landmark-based tracking, winks, or speech.
+   if(e.name!=='InvalidStateError')disabled=true
+  }finally{ctx?.clearRect(0,0,96,32)}
+ }
 }
 
 // Hold only recent scalar measurements. Ignore a short blink or a word
 // just before calibration and count each camera exposure once.
 const typical=Object.freeze({eyeL:.205,eyeR:.205,lip:0})
-const relaxed=m=>m.eyeL>=.095&&m.eyeR>=.095&&m.lip!=null&&m.lip<=.05&&
+const relaxed=m=>m.eyeL>=.065&&m.eyeR>=.065&&m.lip!=null&&m.lip<=.05&&Math.max(m.blinkL??0,m.blinkR??0)<.72&&
  Math.min(m.eyeL,m.eyeR)>.55*Math.max(m.eyeL,m.eyeR)
 function estimate(usable){
  const quantile=(k,q)=>{
@@ -69,7 +140,11 @@ function estimate(usable){
   pucker:quantile('pucker',.5),funnel:quantile('funnel',.5),
   irisLX:quantile('irisLX',.5),irisLY:quantile('irisLY',.5),
   irisRX:quantile('irisRX',.5),irisRY:quantile('irisRY',.5),
-  gazeX:quantile('gazeX',.5),gazeY:quantile('gazeY',.5)}
+  gazeX:quantile('gazeX',.5),gazeY:quantile('gazeY',.5),
+  rawLookX:quantile('rawLookX',.5),rawLookY:quantile('rawLookY',.5),
+  rawSmile:quantile('rawSmile',.5),rawJaw:quantile('rawJaw',.5),
+  contrastL:quantile('contrastL',.5),contrastR:quantile('contrastR',.5),
+  blinkL:quantile('blinkL',.5),blinkR:quantile('blinkR',.5),form:quantile('form',.5)}
 }
 export function createCalibration(){
  let history=[],reference=typical,manual=false
@@ -81,13 +156,13 @@ export function createCalibration(){
   if(!m||!Number.isFinite(frame)||history.at(-1)?.frame===frame)return
   const quiet=relaxed(m)&&m.lip<=.03&&Math.abs(params.ParamAngleX??0)<20&&
    (params.ParamMouthOpenY??0)<.17&&(params.ParamMouthForm??0)<.4&&(m.curl??0)<.06
-  history.push({...m,time,frame,quiet,pucker:params.ParamMouthPucker,funnel:params.ParamMouthFunnel,gazeX:params.ParamEyeBallX,gazeY:params.ParamEyeBallY})
-  while(history.length>96||history[0].time<time-600)history.shift()
+  history.push({...m,time,frame,quiet,pucker:params.ParamMouthPucker,funnel:params.ParamMouthFunnel,form:params.ParamMouthForm,gazeX:params.ParamEyeBallX,gazeY:params.ParamEyeBallY})
+  while(history.length>96||(history.length>3&&history[0].time<time-900))history.shift()
   // Learn once, without redefining "straight ahead". Never adapt to a
   // sustained expression or a closed eye after a reference has been set.
-  if(reference!==typical||!quiet||history.length<5||time-history[0].time<360)return
+  if(reference!==typical||!quiet||history.length<3||time-history[0].time<360)return
   const recent=history.filter(m=>m.quiet)
-  if(recent.length<5||time-recent[0].time<360||recent.length<history.length*.85)return
+  if(recent.length<3||time-recent[0].time<360||recent.length<history.length*.85)return
   const next=estimate(recent)
   if(!recent.every(s=>Math.abs(s.eyeL/next.eyeL-1)<.24&&Math.abs(s.eyeR/next.eyeR-1)<.24))return
   reference=next
@@ -95,25 +170,43 @@ export function createCalibration(){
  }
  function calibrate(now){
   const last=history.at(-1)
-  if(!last||now-last.time>300||!relaxed(last))return false
-  const next=estimate(history.filter(m=>now-m.time<=600&&relaxed(m)))
+  if(!last||now-last.time>1800||!relaxed(last))return false
+  const next=estimate(history.filter(m=>last.time-m.time<=1200&&relaxed(m)))
   if(last.eyeL<.7*next.eyeL||last.eyeR<.7*next.eyeR||last.lip>next.lip+.025)return false
   reference=next;manual=true
   return true
  }
- return {clear,observe,calibrate,get reference(){return reference}}
+ function calibrateClosed(now){
+  const latest=history.at(-1)
+  if(!latest||now-latest.time>1800)return false
+  const candidates=history.filter(m=>latest.time-m.time<=900&&Number.isFinite(m.eyeL)&&Number.isFinite(m.eyeR)&&
+    m.eyeL<reference.eyeL*.84&&m.eyeR<reference.eyeR*.84)
+  if(!candidates.length)return false
+  const c=estimate(candidates)
+  reference={...reference,closedL:c.eyeL,closedR:c.eyeR};manual=true
+  return true
+ }
+ return {clear,observe,calibrate,calibrateClosed,get reference(){return reference}}
 }
 
-function closure(open,gap,baseline,bias){
+function closure(open,gap,baseline,bias,raw,rawBase,closedGap,previous){
  // A relaxed eye often has a substantial nonzero blink score. Give the
  // open pose a plateau without losing intermediate lids or a single wink.
  const score=1-ramp(.10,.65-bias,open)
- if(gap==null)return score
- const lid=1-ramp(.24,.81-bias,gap/baseline)
+ const blink=Number.isFinite(raw)?unit((raw-(rawBase??0))/Math.max(.22,1-(rawBase??0))):0
+ if(gap==null)return Math.max(score,ramp(.25,.8,blink))
+ const ratio=gap/Math.max(.04,baseline)
+ // A real closed eyelid is a sustained state. The shape classifier can
+ // fade on a long blink; the calibrated aperture must keep the lid shut.
+ const contact=Math.min(.76,Math.max(.43,Number.isFinite(closedGap)?closedGap/baseline+.12:.43)+bias)
+ const began=ratio<=contact||(ratio<.75+bias&&blink>.66)
+ if(began||(previous>.96&&ratio<Math.min(.9,contact+.23)))return 1
+ if(ratio>.86+bias&&blink<.55)return 0
+ const lid=1-ramp(contact,.86+bias,ratio)
  // Trust visible contact and reopening even when the score lags a blink.
  // In the middle of a blink both observations help locate the eyelid.
- const weight=.1+1.2*lid*(1-lid)
- return ramp(.1,.9,lid+weight*(score-lid))
+ const weight=.08+.65*lid*(1-lid)
+ return ramp(.08,.91,Math.max(lid+weight*(score-lid),ramp(.35,.9,blink)*ramp(.87,.54,ratio)))
 }
 
 // Silence cannot mute a visible word, nor can background noise break a seal.
@@ -123,14 +216,15 @@ export function assistMouth(open,volume){
 // A calibrated, visible iris is more direct than the blendshape classifier.
 // Average the two eyes in face-local space, ignoring the closed eye on a wink.
 // The model already limits eye excursion to its painted eye sockets.
-export function captureGaze(get,{measure,reference=typical,previous}={},expression={}){
+export function captureGaze(get,{measure,reference=typical,previous,gazeGain=1.25}={},expression={}){
  const limit=x=>Math.max(-1,Math.min(1,x))
  const soft=(x,dead)=>Math.sign(x)*Math.max(0,Math.abs(x)-dead)
  if(expression.shutL>.78&&expression.shutR>.78&&previous){
   return {lookX:previous.lookX,lookY:previous.lookY}
  }
- const fallback={lookX:limit(soft(get('EyeBallX')-(reference.gazeX??0),.04)*1.6),
-  lookY:limit(soft(get('EyeBallY')-(reference.gazeY??0),.045)*1.6)}
+ const gx=Number.isFinite(measure?.rawLookX)?measure.rawLookX-(reference.rawLookX??0):get('EyeBallX')-(reference.gazeX??0)
+ const gy=Number.isFinite(measure?.rawLookY)?measure.rawLookY-(reference.rawLookY??0):get('EyeBallY')-(reference.gazeY??0)
+ const fallback={lookX:limit(soft(gx,.035)*2.2*gazeGain),lookY:limit(soft(gy,.035)*2.2*gazeGain)}
  const values=[]
  for(const side of ['L','R']){
   const k='iris'+side, x=measure?.[k+'X'],y=measure?.[k+'Y']
@@ -144,14 +238,33 @@ export function captureGaze(get,{measure,reference=typical,previous}={},expressi
  const mean=k=>values.reduce((s,v)=>s+v[k],0)/values.length
  // Use a small deadband for eye-landmark noise and retain useful small
  // motions; avoid driving the pupils against their socket at screen edges.
- return {lookX:limit(soft(mean('x'),.009)*9),
-  lookY:limit(soft(mean('y'),.0045)*17)}
+ const fused=(k,raw,dead,travel)=>{
+  const shift=mean(k),geom=Math.sign(shift)*Math.tanh(Math.abs(soft(shift,dead))/travel)*gazeGain
+  // If the model's iris centre is nearly stationary, the raw eye-look
+  // classifier provides an independent directional cue. Never reverse
+  // a clearly measured glance on the strength of a noisy score.
+  if(Math.abs(geom)<.10)return limit(geom+.65*raw)
+  if(geom*raw>0)return limit(Math.sign(geom)*Math.max(Math.abs(geom),Math.abs(raw)*.78))
+  return limit(geom)
+ }
+ const x=fused('x',fallback.lookX,.004,.043)
+ let y=fused('y',fallback.lookY,.0025+.003*Math.abs(x),.024)
+ // If both eyes brighten or darken together beneath the iris, that is
+ // additional evidence of a vertical glance even if landmark y is flat.
+ const cL=measure?.contrastL-reference.contrastL,cR=measure?.contrastR-reference.contrastR
+ if(Number.isFinite(cL)&&Number.isFinite(cR)&&cL*cR>0){
+  const sign=Math.sign(cL),signal=Math.min(Math.abs(cL),Math.abs(cR))
+  const cue=sign*Math.tanh(Math.max(0,signal-.017)/(sign>0?.046:.075))*gazeGain
+  const weight=1-.75*Math.abs(x)
+  if(y*cue>=0||Math.abs(y)<.18)y=limit(y+cue*weight*(1-Math.abs(y)))
+ }
+ return {lookX:x,lookY:y}
 }
 
-export function captureExpression(get,{measure,reference=typical,eyeBias=0,mouthGain=1,roundGain=1}={}){
+export function captureExpression(get,{measure,reference=typical,previous,eyeBias=0,mouthGain=1.15,roundGain=1,smileGain=1.35}={}){
  const l=get('EyeLOpen',1),r=get('EyeROpen',1)
- const shutL=closure(l,measure?.eyeL,reference.eyeL,eyeBias)
- const shutR=closure(r,measure?.eyeR,reference.eyeR,eyeBias)
+ const shutL=closure(l,measure?.eyeL,reference.eyeL,eyeBias,measure?.blinkL,reference.blinkL,reference.closedL,previous?.shutL)
+ const shutR=closure(r,measure?.eyeR,reference.eyeR,eyeBias,measure?.blinkR,reference.blinkR,reference.closedR,previous?.shutR)
  const wide=unit((Math.min(l,r)-1.025)*4)*(1-Math.max(shutL,shutR))
 
  // A jaw can move behind closed lips. Prefer the inner-lip gap for the
@@ -174,7 +287,9 @@ export function captureExpression(get,{measure,reference=typical,eyeBias=0,mouth
  const funnel=get('MouthFunnel'),pucker=get('MouthPucker')
  const tube=ramp(.10,.78,funnel-(reference.funnel??0))
  const purse=ramp(.12,.80,pucker-(reference.pucker??0))
- let shape=Math.max(tube,.68*purse),smile=ramp(.075,.90,get('MouthForm'))
+ let shape=Math.max(tube,.68*purse)
+ const rawSmile=Number.isFinite(measure?.rawSmile)?ramp(.025,.48,measure.rawSmile-(reference.rawSmile??0)):0
+ let smile=Math.max(rawSmile,ramp(.035,.6,get('MouthForm')-(reference.form??0)))
  if(reference.width&&measure?.width){
   const stretch=measure.width/reference.width-1
   const narrow=ramp(.025,.125,-stretch)
@@ -183,10 +298,11 @@ export function captureExpression(get,{measure,reference=typical,eyeBias=0,mouth
   const visual=narrow*(.55+.45*unit(Math.max(funnel,pucker)))
   shape=Math.max(visual,shape*(.28+.72*narrow))*(1-ramp(.025,.105,stretch))
   if(Number.isFinite(measure.curl)&&Number.isFinite(reference.curl)){
-   const raised=ramp(.008,.068,measure.curl-reference.curl)
-   smile=Math.max(smile,raised*ramp(.015,.112,stretch))
+   const raised=ramp(.004,.045,measure.curl-reference.curl)
+   smile=Math.max(smile,raised*(.35+.65*ramp(.006,.070,stretch)),
+     ramp(.025,.135,stretch)*ramp(-.005,.026,measure.curl-reference.curl))
   }
  }
  const round=unit(roundGain*shape)*ramp(.014,.19,open)*(1-.9*ramp(.38,.92,open))
- return {shutL,shutR,wide,open,round,smile}
+ return {shutL,shutR,wide,open,round,smile:unit(smile*smileGain)}
 }

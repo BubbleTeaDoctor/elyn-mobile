@@ -212,6 +212,7 @@ export class WebcamFaceTracker {
   };
   private filters = new Map<ParamId, OneEuroFilter>();
   private smoothed: Partial<ParamValues> = {};
+  private rawExpression: Record<string,number> = {};
   private latestLandmarks: Array<{ x: number; y: number; z: number }> = [];
   private hasPoseSample = false;
   private posZAutoSeeded = false;
@@ -318,7 +319,7 @@ export class WebcamFaceTracker {
     this.sessionSeq++;
     this.running = false;
     this.lastVideoTime = -1;
-    this.latestLandmarks = [];
+    this.latestLandmarks = []; this.rawExpression = {};
     this.filters.clear();
     this.smoothed = {};
     this.hasPoseSample = false;
@@ -345,6 +346,8 @@ export class WebcamFaceTracker {
       this.posZAutoSeeded = false;
     }
   }
+
+  public getRawExpression(): Record<string,number> { return this.rawExpression; }
 
   public getLandmarks(): Array<{ x: number; y: number; z: number }> {
     return this.latestLandmarks;
@@ -409,7 +412,7 @@ export class WebcamFaceTracker {
     const hasFace = result.faceLandmarks && result.faceLandmarks.length > 0;
 
     if (!hasFace) {
-      this.latestLandmarks = [];
+      this.latestLandmarks = []; this.rawExpression = {};
       return {
         params: null,
         telemetry: {
@@ -496,6 +499,12 @@ export class WebcamFaceTracker {
     const lookDownL = bs.eyeLookDownLeft ?? 0;
     const lookDownR = bs.eyeLookDownRight ?? 0;
     const lookDown = (lookDownL + lookDownR) * 0.5;
+    // Retain scalar scores only: no image data, never networked.
+    this.rawExpression = {blinkL:config.mirror?blinkR:blinkL,blinkR:config.mirror?blinkL:blinkR,
+      rawSmile:((bs.mouthSmileLeft??0)+(bs.mouthSmileRight??0))/2,
+      rawFrown:((bs.mouthFrownLeft??0)+(bs.mouthFrownRight??0))/2,
+      rawJaw:bs.jawOpen??0,rawLookX:((lookOutR-lookInR)+(lookInL-lookOutL))*.95*(config.mirror?1:-1),
+      rawLookY:(lookUp-lookDown)*1.35};
 
     const eyeGaze = computeEyeAndGazeParams({
       blinkL,

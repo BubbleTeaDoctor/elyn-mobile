@@ -271,6 +271,42 @@ vec4 paintMouth(){
   if(mouth.w>0.)outColor+=texture(art4,lips(4,u,target))*mouth.w;
   return outColor;
 }
+vec4 openEye(vec2 p){
+  return mix(texture(art0,uv(p)),texture(art2,uv(p)),eye.w);
+}
+vec4 whiteBand(vec2 p,float direction){
+  vec2 d=vec2(1.35*direction,2.1);
+  return openEye(p)*.44+(openEye(p+d)+openEye(p+vec2(d.x,-d.y)))*.28;
+}
+// Clip a moving copy of the painted iris behind the original eyelid.
+// Where it uncovers the old iris, sample the sclera immediately to either
+// side at the same height. Neither the lash line nor the corners travel.
+vec4 trackedIris(vec2 pt,float top,float bottom,float closed){
+  vec4 base=openEye(pt);
+  vec2 centre=mode==1?vec2(541.25,550.8):vec2(730.,550.5);
+  vec2 radius=mode==1?vec2(20.5,20.8):vec2(20.,20.);
+  vec2 offset=pt-centre;
+  vec2 travel=vec2(17.5,-8.0)*eye.xy*(1.-smoothstep(.12,.78,closed));
+  float upper=top+.2-2.5*eye.w;
+  float aperture=smoothstep(upper,upper+3.,pt.y)*(1.-smoothstep(bottom-2.,bottom+1.8,pt.y));
+  if(aperture<=0.||abs(offset.x)>36.||dot(travel,travel)<.00001)return base;
+  // The upper part of the iris recedes as it turns towards the lid.
+  // The glint has a shorter path than the lower rim on an upward glance.
+  float arc=travel.y<0.?mix(.39,1.,smoothstep(-2.,16.,offset.y)):1.;
+  vec2 src=(offset-travel*vec2(1.,arc))/(1.-vec2(.055,.022)*eye.xy*eye.xy);
+  float old=1.-smoothstep(1.,1.12,length(offset/radius));
+  float moved=1.-smoothstep(.945,1.035,length(src/radius));
+  float rim=radius.x*sqrt(max(0.,1.-pow(max(0.,offset.y/radius.y),2.)))+3.6;
+  vec4 sclera=mix(whiteBand(vec2(centre.x-rim,pt.y),-1.),whiteBand(vec2(centre.x+rim,pt.y),1.),
+                  smoothstep(-12.,12.,offset.x));
+  vec2 p=centre+src;
+  float shade=1.-smoothstep(546.,549.,p.y+2.*eye.w);
+  p.y=max(548.-2.*eye.w,p.y);
+  vec4 iris=openEye(p);
+  if(shade>0.)iris=mix(iris,(openEye(p-vec2(2.5,0.))+openEye(p+vec2(2.5,0.)))*.5,shade*.62);
+  vec4 result=mix(mix(base,sclera,old),iris,moved);
+  return mix(base,result,aperture*smoothstep(0.,1.35,length(travel)));
+}
 vec4 paintEye(){
   float xc=mode==1?540.:729.;
   float diff=rest.x-xc;
@@ -287,9 +323,13 @@ vec4 paintEye(){
   float sweep=rest.y<lid?clamp((rest.y-top+19.)/(lid-top+19.),0.,1.):
     clamp((bottom+3.-rest.y)/(bottom+3.-lid),0.,1.);
   pt.y-=(lid-top)*sweep;
-  float pupil=gate(diff,17.,43.)*gate(pt.y-556.,7.,17.);
-  pt+=vec2(-11.*eye.x,6.5*eye.y)*pupil*(1.-closed);
-  vec4 opened=mix(texture(art0,uv(pt)),texture(art2,uv(pt)),eye.w);
+  vec4 opened;
+  if(pose.w>0.)opened=trackedIris(pt,top,bottom,closed);
+  else{
+   float pupil=gate(diff,17.,43.)*gate(pt.y-556.,7.,17.);
+   pt+=vec2(-11.*eye.x,6.5*eye.y)*pupil*(1.-closed);
+   opened=openEye(pt);
+  }
   vec2 blink=rest;
   float follow=rest.y<lid?clamp((rest.y-top+24.)/(lid-top+24.),0.,1.):
     clamp((bottom+18.-rest.y)/(bottom+18.-lid),0.,1.);
@@ -461,7 +501,7 @@ export async function init(canvas,manifest,progress){
   const scale=Math.min(w/1100,h/1254)*settings.zoom
   const centerY=Math.min(1254-h/(2*scale),627-40*clamp((settings.zoom-1)/.49))
   g.uniform4f(U.view,627,centerY,2*scale/w,-2*scale/h)
-  g.uniform4f(U.pose,p.yaw,p.pitch,p.tilt*Math.PI/180,0)
+  g.uniform4f(U.pose,p.yaw,p.pitch,p.tilt*Math.PI/180,settings.trackedEyes?1:0)
   g.uniform4f(U.face,p.open,p.browL,p.browR,0)
   g.uniform4f(U.physical,p.breath,p.body,p.sway,p.pendulum)
   const model=attachments(p)
@@ -469,7 +509,7 @@ export async function init(canvas,manifest,progress){
   g.uniform4fv(U.mounts,model.mounts)
   const blend=mouthWeights(p)
   g.uniform4fv(U.mouth,blend)
-  g.uniform2fv(U.atlas,mixContours(lipMap,blend))
+  g.uniform2fv(U.atlas,mixContours(lipMap,blend,settings.trackedEyes?clamp(p.smile)*(1-clamp(p.round)):0))
   g.uniform1fv(U.jawLine,contactLine(p,model,jaw))
   for(const {part,section,offset,count} of passes){
    const n=part.name

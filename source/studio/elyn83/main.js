@@ -3,7 +3,7 @@ import {createDefaultTrackingConfig} from '../src/types/live2d.ts'
 import {rest,stack,trackerPose,demo,automaticBlink,clamp} from './rig.mjs'
 import {followPose,startDrag,moveDrag,headMotion,secondaryMotion,inspections,advanceInterval,FOLLOW_HEAD_RANGE,clampHead,scaleHead} from './motion.mjs'
 import {init} from './render.mjs'
-import {measureFace,createCalibration,assistMouth} from './capture.mjs'
+import {measureFace,createIrisSampler,createCalibration,assistMouth} from './capture.mjs'
 
 const $=id=>document.getElementById(id)
 const all=selector=>Array.from(document.querySelectorAll(selector))
@@ -28,8 +28,10 @@ const eqs={neutral:{},smile:{smile:1,browL:.19,browR:.12},wink:{shutR:1,smile:.8
  closed:{shutL:1,shutR:1},surprise:{wide:1,browL:1,browR:1,open:.29},a:{open:1},o:{round:1,open:.12}}
 const face=new WebcamFaceTracker(),mic=new AudioLipSyncAnalyzer(),tracking=createDefaultTrackingConfig()
 const physics=secondaryMotion(),motor=headMotion()
-const feed=$('feed')
-let cameraCal=createCalibration(),exposure=-1
+const feed=$('feed'),sampleIrises=createIrisSampler(feed)
+let cameraCal=createCalibration(),exposure=-1,closingTimer=0,lastFrameGap=250
+const tuning={eyeBias:0,gazeGain:1.25,mouthGain:1.15,smileGain:1.35}
+const faceHold=()=>Math.max(1800,Math.min(3000,lastFrameGap*3+200))
 let settings={zoom:1,mesh:false,hidden:[]},mode='demo',expression='neutral',paused=false,blink=true,
  pose={...rest},manual={...rest},follow={x:0,y:0},clock=0,lastFrame=0,lastHud=-1,render,drag=null,
  head={...rest},lastSeen=-1,source=false,connected=false,active=true,revision=0,shot='',queued=false
@@ -70,11 +72,13 @@ function releaseDrag(e){
 function setMode(next){
  releaseDrag()
  if(next!=='camera'){face.stop();++revision}
- cameraCal=createCalibration();exposure=-1;lastSeen=-1;source=false;head={...rest}
+ cameraCal=createCalibration();exposure=-1;lastSeen=-1;source=false;head={...rest};lastFrameGap=250;clearTimeout(closingTimer);settings.trackedEyes=next==='camera';lastDraw=null
  if(next==='manual'){clampHead(manual);const out=Object.keys(FOLLOW_HEAD_RANGE).some(k=>Math.abs(pose[k])>FOLLOW_HEAD_RANGE[k]);if(out){clampHead(pose);motor.reset()}}
  mode=next;shot='';paused=false;simTime=performance.now()
  if(mode==='demo'||inspections[mode])clock=0
  $('calibrate').hidden=next!=='camera'
+ $('face-tuning').hidden=next!=='camera'
+ $('calibrate-closed').disabled=false
  $('hint').textContent=instructions[next]
  all('[data-mode]').forEach(b=>press(b,b.dataset.mode===mode))
  info('');hud()
@@ -120,6 +124,25 @@ function showLayers(keys,show){
  settings.hidden=[...hidden];syncLayers()
 }
 function buildControls(){
+ const control=$('capture-controls')
+ for(const [key,label,min,max] of [['eyeBias','闭眼灵敏度',-15,25],['gazeGain','视线灵敏度',50,220],['mouthGain','开口幅度',50,180],['smileGain','笑容幅度',50,220]]){
+  const row=document.createElement('label'),slider=document.createElement('input'),out=document.createElement('output')
+  slider.type='range';slider.min=min;slider.max=max;slider.step=1;slider.value=Math.round(tuning[key]*100)
+  slider.setAttribute('aria-label',label)
+  const sync=()=>{tuning[key]=Number(slider.value)/100;out.textContent=slider.value+'%'}
+  slider.oninput=sync;sync();row.append(label,slider,out);control.append(row)
+ }
+ $('calibrate-closed').onclick=()=>{
+  if(mode!=='camera'||!source)return info('请先连接面捕并校准正面。')
+  const button=$('calibrate-closed');button.disabled=true
+  labelText($('capture-calibration-status'),'现在闭上双眼并保持三秒钟。')
+  clearTimeout(closingTimer)
+  closingTimer=setTimeout(()=>{
+    const ok=mode==='camera'&&source&&cameraCal.calibrateClosed(performance.now())
+    labelText($('capture-calibration-status'),ok?'已记录完全闭眼状态，可以睁眼。':'校准未成功。先校准正面，再试闭眼三秒。')
+    button.disabled=false
+  },3000)
+ }
  params.forEach((key,i)=>{
   const label=document.createElement('label'), input=document.createElement('input'),out=document.createElement('output')
   const factor=key==='tilt'?1:100
@@ -205,6 +228,7 @@ function point(e){
 }
 function hud(){
  if(cast)return
+ if(mode==='camera')labelText($('capture-meter'),'视线 '+Math.round(pose.lookX*100)+' / '+Math.round(pose.lookY*100)+' · 闭眼 '+Math.round(pose.shutL*100)+' / '+Math.round(pose.shutR*100)+' · 开口 '+Math.round(pose.open*100)+' · 笑 '+Math.round(pose.smile*100))
  labelText($('pause'),paused?'继续':'暂停')
  const status=paused?'已暂停':mode==='camera'?(source?'面捕已连接':'寻找面部'):{demo:'动作演示',follow:'指针跟随',manual:'手动调姿（限幅）',inspect:'左右巡检',corners:'四角巡检',sweep:'对角巡检'}[mode]
  labelText($('status'),viewing?'Dot 原画 · '+({left:'向左',right:'向右',home:'正面'})[viewing]:status)
@@ -264,18 +288,20 @@ function advance(dt,now,sample,mouthOpen){
    const {params,telemetry}=face.step(tracking,{elynEyeCompensation:true})
    if(telemetry.faceDetected&&params&&exposure!==feed.currentTime){
     exposure=feed.currentTime
-    const measure=measureFace(face.getLandmarks(),feed.videoWidth,feed.videoHeight,tracking.mirror)
+    const geometry=measureFace(face.getLandmarks(),feed.videoWidth,feed.videoHeight,tracking.mirror,sampleIrises)
+    const measure=geometry?{...geometry,...face.getRawExpression()}:null
+    if(lastSeen>=0)lastFrameGap=Math.max(15,Math.min(1200,now-lastSeen))
     if(cameraCal.observe(measure,now,exposure,params))labelText($('hint'),'已自动适配双眼和闭唇。正视镜头点校准正面可进一步修正。')
-    head=trackerPose(params,{measure,reference:cameraCal.reference,previous:head});lastSeen=now
+    head=trackerPose(params,{...tuning,measure,reference:cameraCal.reference,previous:head});lastSeen=now
    }
-   const detected=telemetry.faceDetected&&lastSeen>=0&&now-lastSeen<300
+   const detected=lastSeen>=0&&now-lastSeen<faceHold()
    if(source!==detected){source=detected;hud()}
   }
-  if(lastSeen>0&&now-lastSeen<300)target={...head}
+  if(lastSeen>=0&&now-lastSeen<faceHold())target={...head}
  }
  Object.assign(target,eqs[expression])
  if(mouthOpen!=null){
-  if(mode!=='camera'||lastSeen<0||now-lastSeen>=300)target.open=mouthOpen
+  if(mode!=='camera'||lastSeen<0||now-lastSeen>=faceHold())target.open=mouthOpen
   else if(!('open' in eqs[expression]))target.open=assistMouth(target.open,mouthOpen)
  }
  const blinking=blink&&mode!=='camera'&&!pass?automaticBlink(clock):0
@@ -289,7 +315,7 @@ function advance(dt,now,sample,mouthOpen){
    if(k==='sway'||k==='pendulum')continue
    if(driven&&(k==='yaw'||k==='pitch'||k==='tilt'))continue
    if(mode==='camera'&&source&&((k==='open'||k==='round')&&target[k]===0||k.startsWith('shut')&&target[k]===1)){pose[k]=target[k];continue}
-   const speed=mode==='camera'&&k.startsWith('shut')?85:mode==='camera'&&k.startsWith('look')?48:mode==='camera'&&(k==='open'||k==='round')?42:k.startsWith('shut')?47:k.startsWith('look')?20:k==='open'?24:mode==='demo'?18:11
+   const speed=mode==='camera'&&k.startsWith('shut')?85:mode==='camera'&&k.startsWith('look')?48:mode==='camera'&&(k==='open'||k==='round'||k==='smile')?42:k.startsWith('shut')?47:k.startsWith('look')?20:k==='open'?24:mode==='demo'?18:11
    pose[k]+=(target[k]-pose[k])*(1-Math.exp(-dt*speed))
    if(Math.abs(pose[k]-target[k])<.0001)pose[k]=target[k]
  }
@@ -305,15 +331,15 @@ let sent=-100
 function relay(now){
  if(now-sent<33)return
  sent=now
- const packet={pose,zoom:settings.zoom,hidden:settings.hidden}
+ const packet={pose,zoom:settings.zoom,hidden:settings.hidden,trackedEyes:settings.trackedEyes}
  channel?.postMessage(packet)
- if(file||queued)return
+ if(file||queued||location.hostname.endsWith('.github.io'))return
  queued=true
  fetch('/live',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(packet)}).catch(()=>{}).finally(()=>queued=false)
 }
 function receive(packet){
  if(!packet||!Array.isArray(packet.hidden)||!Object.keys(rest).every(k=>Number.isFinite(packet.pose?.[k])))return
- pose=packet.pose;settings.hidden=packet.hidden;settings.zoom=clamp(packet.zoom,.85,2.1)
+ pose=packet.pose;settings.trackedEyes=Boolean(packet.trackedEyes);settings.hidden=packet.hidden;settings.zoom=clamp(packet.zoom,.85,2.1)
  connected=true
 }
 // A paused or settled model can keep its composited canvas. Wake up on
@@ -338,7 +364,7 @@ function timing(now){
 }
 function paint(){
  if(lastDraw&&lastDraw.zoom===settings.zoom&&lastDraw.mesh===settings.mesh&&
-    lastDraw.hidden===settings.hidden&&fields.every(k=>Math.abs(lastDraw.pose[k]-pose[k])<1e-6))return
+    lastDraw.trackedEyes===settings.trackedEyes&&lastDraw.hidden===settings.hidden&&fields.every(k=>Math.abs(lastDraw.pose[k]-pose[k])<1e-6))return
  render.draw(pose,settings)
  lastDraw={...settings,pose:{...pose}}
 }

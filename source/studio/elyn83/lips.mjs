@@ -14,9 +14,18 @@ export function lipAtlas(){
  atlas.set(Object.values(lipKeys).flat().map(x=>x+.5))
  return atlas
 }
-export function mixContours(atlas,[a,b,c,d]){
+export function mixContours(atlas,[a,b,c,d],smile=0){
  for(let i=0;i<20;i++){
   atlas[100+i]=atlas[i]*(1-a-b-c-d)+atlas[20+i]*a+atlas[40+i]*b+atlas[60+i]*c+atlas[80+i]*d
+ }
+ // Lift and spread mouth corners independently of the open texture.
+ if(smile>0){
+  const extra=smile*(1-d*.45)
+  atlas[100]-=3*extra;atlas[101]+=3*extra
+  for(let i=0;i<9;i++){
+   const k=102+2*i,raise=extra*8*Math.pow(Math.abs(i-4)/4,2)
+   atlas[k]-=raise;atlas[k+1]-=raise
+  }
  }
  return atlas
 }

@@ -82,3 +82,31 @@ const fallback=trackerPose({ParamEyeBallX:-.3,ParamEyeBallY:.3},{measure:neutral
 assert.ok(fallback.lookX<-.7&&fallback.lookY>.9)
 console.log('PASS: centered ocular tracking, calibrated horizontal and vertical gaze, independent head roll/scale, mirror, wink, blink hold, fallback',JSON.stringify({right:right.lookX,left:left.lookX,up:up.lookY,down:down.lookY}))
 console.log('PASS: geometry-based closed/open eyes, wink, sealed mouth against stale jaw, small speaking aperture, vowel A/O separation, mic non-override; values:',JSON.stringify({shut:shut.shutL,relaxed:open.shutL,speaking:speaking.open,big:big.open,rounded:rounded.round}))
+
+// Slow phones must retain a calibrated expression between camera frames.
+const slow=createCalibration()
+for(let i=0;i<5;i++)slow.observe({...neutral,blinkL:.1,blinkR:.1,rawSmile:.05},i*450,i,{ParamMouthForm:0})
+assert.ok(slow.calibrate(1900),'slow neutral calibration')
+let prev=rest
+for(let i=0;i<8;i++){
+ const m={...measure(.113,.113),blinkL:i===0?.97:.23,blinkR:i===0?.97:.23}
+ prev=trackerPose({ParamEyeLOpen:.9,ParamEyeROpen:.9},{measure:m,reference:slow.reference,previous:prev})
+ assert.equal(prev.shutL,1,'sustained closed eye even when blendshape fades')
+ assert.equal(prev.shutR,1)
+ slow.observe(m,2200+i*450,10+i)
+}
+assert.ok(slow.calibrateClosed(5400),'calibrate naturally small aperture')
+const stillClosed=trackerPose({ParamEyeLOpen:1,ParamEyeROpen:1},{measure:{...measure(.129,.129),blinkL:.11,blinkR:.11},reference:slow.reference,previous:prev})
+assert.equal(stillClosed.shutL,1);assert.equal(stillClosed.shutR,1)
+const reopened=trackerPose({ParamEyeLOpen:.8,ParamEyeROpen:.8},{measure:{...neutral,blinkL:.1,blinkR:.1},reference:slow.reference,previous:stillClosed})
+assert.equal(reopened.shutL,0);assert.equal(reopened.shutR,0)
+const closedSmile=trackerPose({ParamMouthForm:-.2},{measure:{...neutral,rawSmile:.8},reference:slow.reference})
+assert.equal(closedSmile.open,0);assert.ok(closedSmile.smile>.9,'raw smile independent of misleading compensated mouth form')
+const openSmile=trackerPose({ParamMouthForm:-.2,ParamMouthOpenY:.6},{measure:{...measure(.205,.205,.22,.22),rawSmile:.8},reference:slow.reference})
+assert.ok(openSmile.open>.65&&openSmile.smile>.9,'open and smile coexist')
+const {lipAtlas,mixContours,contourAt}=await import('./lips.mjs')
+const neutralOpen=mixContours(lipAtlas(),[0,1,0,0])
+const smilingOpen=mixContours(lipAtlas(),[0,1,0,0],1)
+assert.ok(contourAt(smilingOpen,5,0)[0]<contourAt(neutralOpen,5,0)[0]-7)
+assert.deepEqual(contourAt(smilingOpen,5,.5),contourAt(neutralOpen,5,.5))
+console.log('PASS: sustained blink across slow frames, custom closed calibration, reopen, closed/open smile and independent corner lift')

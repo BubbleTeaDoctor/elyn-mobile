@@ -85,3 +85,5 @@ body.cast canvas{cursor:auto}
  .live{right:15px;top:15px}.transport{bottom:10px;padding:2px}.transport button{font-size:12px;padding:5px 8px}
  body.compact main,body.cast main{grid-template-rows:1fr}
 }
+
+#face-tuning[hidden]{display:none!important}#capture-controls label{display:grid;grid-template-columns:90px minmax(0,1fr) 42px;align-items:center;gap:6px;min-height:38px;font-size:13px}#capture-controls output{text-align:right;color:#d9c49f}#capture-meter,#capture-calibration-status{font-size:12px;color:#d9c49f}#capture-calibration-status:empty{display:none}

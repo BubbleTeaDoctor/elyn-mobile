@@ -25,7 +25,7 @@
   <div class="live"><span id="light"></span><span id="status">正在载入</span></div>
  </section>
  <aside>
-  <header><h1>头肩工作台 <sub>V8.3 Mobile · 视线同步版</sub></h1><button id="reset" title="恢复正面中性状态 · R">复位</button></header>
+  <header><h1>头肩工作台 <sub>V8.3 Mobile · 面捕增强版</sub></h1><button id="reset" title="恢复正面中性状态 · R">复位</button></header>
   <div class="group">
    <h2>驱动方式</h2>
    <div id="modes" class="strip">
@@ -33,6 +33,11 @@
    </div>
    <div class="mobile-install" role="status"><span id="mobile-cache">正在准备离线资源…</span><button id="install-mobile" hidden>安装到桌面</button></div><p id="hint">拖动人物转头，双击回正。空格暂停。</p>
    <div class="row"><button id="audio" aria-pressed="false">麦克风口型</button><button id="calibrate" hidden>校准正面</button><button id="blink" aria-pressed="true">自动眨眼</button></div>
+   <details id="face-tuning" hidden><summary>面捕灵敏度与闭眼校准</summary><div id="capture-controls"></div>
+    <div class="row"><button id="calibrate-closed">闭眼校准（3秒）</button></div>
+    <p>先校准正面。再点闭眼校准并闭眼三秒。可分别调整视线、闭眼、开口和笑容灵敏度。</p>
+    <p id="capture-calibration-status" role="status"></p><p id="capture-meter" role="status"></p>
+   </details>
   </div>
   <div class="group">
    <h2>表情与口型 <small>1 – 7</small></h2>
