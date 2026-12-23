@@ -31,11 +31,26 @@ function corners(points,aspect){
  const curl=((u.y+d.y-a.y-b.y)*aspect*x-(u.x+d.x-a.x-b.x)*y)/(2*span*span)
  return width>.18&&width<1&&Math.abs(curl)<.5?{width,curl}:{}
 }
+// Project each iris onto its own eye-corner axis, not the camera frame.
+// This removes scale, image aspect and head roll from the eye movement.
+function iris(points,indices,center,aspect,mirror){
+ const [a,b]=indices.map(i=>points[i]),c=points[center]
+ if(!a||!b||!c)return {}
+ const dx=b.x-a.x,dy=(b.y-a.y)*aspect,span=dx*dx+dy*dy
+ if(!(span>1e-5))return {}
+ const x=c.x-(a.x+b.x)/2,y=(c.y-(a.y+b.y)/2)*aspect
+ const u=(x*dx+y*dy)/span,v=(y*dx-x*dy)/span
+ if(!Number.isFinite(u)||!Number.isFinite(v)||Math.abs(u)>.52||Math.abs(v)>.45)return {}
+ return {x:u*(mirror?-1:1),y:-v}
+}
 export function measureFace(points,width,height,mirror=true){
  if(!points?.length||!(width>0&&height>0))return null
  const aspect=height/width
  // Use the same side assignment as computeEyeAndGazeParams.
+ const l=iris(points,mirror?right:left,mirror?468:473,aspect,mirror)
+ const r=iris(points,mirror?left:right,mirror?473:468,aspect,mirror)
  return {eyeL:gap(points,mirror?right:left,aspect),eyeR:gap(points,mirror?left:right,aspect),
+  irisLX:l.x,irisLY:l.y,irisRX:r.x,irisRY:r.y,
   lip:gap(points,lips,aspect),...corners(points,aspect)}
 }
 
@@ -51,7 +66,10 @@ function estimate(usable){
  }
  return {eyeL:Math.min(.34,quantile('eyeL',.60)),eyeR:Math.min(.34,quantile('eyeR',.60)),
   lip:Math.min(.03,quantile('lip',.25)),width:quantile('width',.5),curl:quantile('curl',.5),
-  pucker:quantile('pucker',.5),funnel:quantile('funnel',.5)}
+  pucker:quantile('pucker',.5),funnel:quantile('funnel',.5),
+  irisLX:quantile('irisLX',.5),irisLY:quantile('irisLY',.5),
+  irisRX:quantile('irisRX',.5),irisRY:quantile('irisRY',.5),
+  gazeX:quantile('gazeX',.5),gazeY:quantile('gazeY',.5)}
 }
 export function createCalibration(){
  let history=[],reference=typical,manual=false
@@ -63,7 +81,7 @@ export function createCalibration(){
   if(!m||!Number.isFinite(frame)||history.at(-1)?.frame===frame)return
   const quiet=relaxed(m)&&m.lip<=.03&&Math.abs(params.ParamAngleX??0)<20&&
    (params.ParamMouthOpenY??0)<.17&&(params.ParamMouthForm??0)<.4&&(m.curl??0)<.06
-  history.push({...m,time,frame,quiet,pucker:params.ParamMouthPucker,funnel:params.ParamMouthFunnel})
+  history.push({...m,time,frame,quiet,pucker:params.ParamMouthPucker,funnel:params.ParamMouthFunnel,gazeX:params.ParamEyeBallX,gazeY:params.ParamEyeBallY})
   while(history.length>96||history[0].time<time-600)history.shift()
   // Learn once, without redefining "straight ahead". Never adapt to a
   // sustained expression or a closed eye after a reference has been set.
@@ -102,6 +120,34 @@ function closure(open,gap,baseline,bias){
 export function assistMouth(open,volume){
  return open+Math.min(.18,Math.max(0,unit(volume)-open)*.45)*ramp(.015,.2,open)
 }
+// A calibrated, visible iris is more direct than the blendshape classifier.
+// Average the two eyes in face-local space, ignoring the closed eye on a wink.
+// The model already limits eye excursion to its painted eye sockets.
+export function captureGaze(get,{measure,reference=typical,previous}={},expression={}){
+ const limit=x=>Math.max(-1,Math.min(1,x))
+ const soft=(x,dead)=>Math.sign(x)*Math.max(0,Math.abs(x)-dead)
+ if(expression.shutL>.78&&expression.shutR>.78&&previous){
+  return {lookX:previous.lookX,lookY:previous.lookY}
+ }
+ const fallback={lookX:limit(soft(get('EyeBallX')-(reference.gazeX??0),.04)*1.6),
+  lookY:limit(soft(get('EyeBallY')-(reference.gazeY??0),.045)*1.6)}
+ const values=[]
+ for(const side of ['L','R']){
+  const k='iris'+side, x=measure?.[k+'X'],y=measure?.[k+'Y']
+  const baseX=reference[k+'X'],baseY=reference[k+'Y']
+  const aperture=measure?.['eye'+side],baseGap=reference['eye'+side]
+  if(![x,y,baseX,baseY,aperture,baseGap].every(Number.isFinite)||
+    aperture<Math.max(.035,.30*baseGap)||expression['shut'+side]>.77)continue
+  values.push({x:x-baseX,y:y-baseY})
+ }
+ if(!values.length)return fallback
+ const mean=k=>values.reduce((s,v)=>s+v[k],0)/values.length
+ // Use a small deadband for eye-landmark noise and retain useful small
+ // motions; avoid driving the pupils against their socket at screen edges.
+ return {lookX:limit(soft(mean('x'),.009)*9),
+  lookY:limit(soft(mean('y'),.0045)*17)}
+}
+
 export function captureExpression(get,{measure,reference=typical,eyeBias=0,mouthGain=1,roundGain=1}={}){
  const l=get('EyeLOpen',1),r=get('EyeROpen',1)
  const shutL=closure(l,measure?.eyeL,reference.eyeL,eyeBias)

@@ -47,4 +47,38 @@ const shutAgain=pose({ParamMouthOpenY:.8,ParamMouthPucker:1},neutral)
 assert.equal(shutAgain.open,0,'subsequent closure overrides stale input')
 assert.equal(shutAgain.round,0)
 assert.deepEqual(trackerPose({}),rest)
+// Iris centers are in the raw, unmirrored camera image.
+function gazePoints(x=0,y=0,shutL=.205,shutR=.205){
+ const p=points(shutL,shutR)
+ p[468]={x:.31+x*.12,y:.38+y*.12/ratio}
+ p[473]={x:.69+x*.12,y:.38+y*.12/ratio}
+ return p
+}
+const gcal=createCalibration()
+const gm=(p,mirror=true)=>measureFace(p,640,480,mirror)
+const base=gm(gazePoints(.04,-.025))
+for(let i=0;i<20;i++)gcal.observe(base,i*33,i,{ParamEyeBallX:.3,ParamEyeBallY:-.4})
+assert.ok(gcal.calibrate(627))
+const gp=(p,previous)=>trackerPose({ParamEyeBallX:.3,ParamEyeBallY:-.4},{measure:gm(p),reference:gcal.reference,previous})
+const center=gp(gazePoints(.04,-.025))
+assert.equal(center.lookX,0);assert.equal(center.lookY,0)
+const right=gp(gazePoints(-.13,-.025)),left=gp(gazePoints(.19,-.025))
+const up=gp(gazePoints(.04,-.105)),down=gp(gazePoints(.04,.065))
+assert.ok(right.lookX>.8&&left.lookX<-.8)
+assert.ok(up.lookY>.55&&down.lookY<-.65)
+assert.ok(Math.abs(right.lookY)<.01&&Math.abs(up.lookX)<.01)
+const rotated=gazePoints(-.13,-.025).map(({x,y})=>{
+ const dx=x-.5,dy=(y-.5)*ratio,angle=.31
+ return {x:.5+.7*(dx*Math.cos(angle)-dy*Math.sin(angle)),
+ y:.5+.7*(dx*Math.sin(angle)+dy*Math.cos(angle))/ratio}
+})
+assert.ok(Math.abs(gp(rotated).lookX-right.lookX)<1e-6,'roll and scale invariant')
+assert.ok(Math.abs(gm(gazePoints(-.13)).irisLX+gm(gazePoints(-.13),false).irisRX)<1e-6,'mirror direction')
+const closedGaze=gp(gazePoints(.19,.065,.002,.002),right)
+assert.equal(closedGaze.lookX,right.lookX);assert.equal(closedGaze.lookY,right.lookY)
+const winkGaze=gp(gazePoints(-.13,-.025,.002,.205))
+assert.ok(winkGaze.lookX>.8)
+const fallback=trackerPose({ParamEyeBallX:-.3,ParamEyeBallY:.3},{measure:neutral,reference:gcal.reference})
+assert.ok(fallback.lookX<-.7&&fallback.lookY>.9)
+console.log('PASS: centered ocular tracking, calibrated horizontal and vertical gaze, independent head roll/scale, mirror, wink, blink hold, fallback',JSON.stringify({right:right.lookX,left:left.lookX,up:up.lookY,down:down.lookY}))
 console.log('PASS: geometry-based closed/open eyes, wink, sealed mouth against stale jaw, small speaking aperture, vowel A/O separation, mic non-override; values:',JSON.stringify({shut:shut.shutL,relaxed:open.shutL,speaking:speaking.open,big:big.open,rounded:rounded.round}))

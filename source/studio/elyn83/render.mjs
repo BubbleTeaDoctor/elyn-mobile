@@ -288,7 +288,7 @@ vec4 paintEye(){
     clamp((bottom+3.-rest.y)/(bottom+3.-lid),0.,1.);
   pt.y-=(lid-top)*sweep;
   float pupil=gate(diff,17.,43.)*gate(pt.y-556.,7.,17.);
-  pt+=vec2(-8.*eye.x,3.3*eye.y)*pupil*(1.-closed);
+  pt+=vec2(-11.*eye.x,6.5*eye.y)*pupil*(1.-closed);
   vec4 opened=mix(texture(art0,uv(pt)),texture(art2,uv(pt)),eye.w);
   vec2 blink=rest;
   float follow=rest.y<lid?clamp((rest.y-top+24.)/(lid-top+24.),0.,1.):

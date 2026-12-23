@@ -1,4 +1,4 @@
-import {captureExpression} from './capture.mjs'
+import {captureExpression,captureGaze} from './capture.mjs'
 import {skinTurn,hairTurn,skinEdges,drops,nasalBand} from './turn.mjs'
 import {frames,frameVertex,headVertex,opticalTransform,bindHead,cardinals,rigidOffset,projectFrame} from './optics.mjs'
 // Original Dot canvas, pixels, origin top left. l/r refer to SCREEN sides.
@@ -357,10 +357,12 @@ export function makeMesh(name,rect){
 }
 export function trackerPose(t,response){
  const get=(key,fallback=0)=>Number.isFinite(t['Param'+key])?t['Param'+key]:fallback
+ const expression=captureExpression(get,response)
+ const gaze=captureGaze(get,response,expression)
  const p={...rest,yaw:clamp(get('AngleX')/27,-1,1),pitch:clamp(get('AngleY')/19,-1,1),
- tilt:clamp(get('AngleZ')*.78,-10,10),lookX:clamp(get('EyeBallX'),-1,1),lookY:clamp(get('EyeBallY'),-1,1),
+ tilt:clamp(get('AngleZ')*.78,-10,10),...gaze,
  browL:clamp(get('BrowLY'),-1,1),browR:clamp(get('BrowRY'),-1,1),
- ...captureExpression(get,response),body:clamp(get('BodyAngleX'),-12,12)}
+ ...expression,body:clamp(get('BodyAngleX'),-12,12)}
  return p
 }
 export function demo(t){

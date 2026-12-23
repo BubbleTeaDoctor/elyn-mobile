@@ -266,7 +266,7 @@ function advance(dt,now,sample,mouthOpen){
     exposure=feed.currentTime
     const measure=measureFace(face.getLandmarks(),feed.videoWidth,feed.videoHeight,tracking.mirror)
     if(cameraCal.observe(measure,now,exposure,params))labelText($('hint'),'已自动适配双眼和闭唇。正视镜头点校准正面可进一步修正。')
-    head=trackerPose(params,{measure,reference:cameraCal.reference});lastSeen=now
+    head=trackerPose(params,{measure,reference:cameraCal.reference,previous:head});lastSeen=now
    }
    const detected=telemetry.faceDetected&&lastSeen>=0&&now-lastSeen<300
    if(source!==detected){source=detected;hud()}
@@ -289,7 +289,7 @@ function advance(dt,now,sample,mouthOpen){
    if(k==='sway'||k==='pendulum')continue
    if(driven&&(k==='yaw'||k==='pitch'||k==='tilt'))continue
    if(mode==='camera'&&source&&((k==='open'||k==='round')&&target[k]===0||k.startsWith('shut')&&target[k]===1)){pose[k]=target[k];continue}
-   const speed=mode==='camera'&&k.startsWith('shut')?85:mode==='camera'&&(k==='open'||k==='round')?42:k.startsWith('shut')?47:k.startsWith('look')?20:k==='open'?24:mode==='demo'?18:11
+   const speed=mode==='camera'&&k.startsWith('shut')?85:mode==='camera'&&k.startsWith('look')?48:mode==='camera'&&(k==='open'||k==='round')?42:k.startsWith('shut')?47:k.startsWith('look')?20:k==='open'?24:mode==='demo'?18:11
    pose[k]+=(target[k]-pose[k])*(1-Math.exp(-dt*speed))
    if(Math.abs(pose[k]-target[k])<.0001)pose[k]=target[k]
  }
