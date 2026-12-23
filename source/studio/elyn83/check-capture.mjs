@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict'
+import {measureFace,createCalibration,assistMouth,captureExpression} from './capture.mjs'
+import {trackerPose,rest} from './rig.mjs'
+
+const ratio=480/640
+function points(eyeL=.205,eyeR=.205,lip=0,mouthWidth=.2){
+ const p=Array.from({length:478},()=>({x:.5,y:.5,z:0}))
+ const gap=(indices,x1,x2,y,r)=>{
+  const [a,b,c,d,e,f,g,h]=indices
+  p[a]={x:x1,y}; p[b]={x:x2,y}
+  const delta=r*(x2-x1)/ratio
+  for(const [i,j,t] of [[c,d,.25],[e,f,.5],[g,h,.75]]){
+   const x=x1+(x2-x1)*t
+   p[i]={x,y:y-delta/2};p[j]={x,y:y+delta/2}
+  }
+ }
+ gap([33,133,160,144,159,145,158,153],.25,.37,.38,eyeL)
+ gap([362,263,385,380,386,374,387,373],.63,.75,.38,eyeR)
+ gap([61,291,82,87,13,14,312,317],.5-mouthWidth/2,.5+mouthWidth/2,.65,lip)
+ return p
+}
+const measure=(...args)=>measureFace(points(...args),640,480,true)
+const neutral=measure()
+const calibration=createCalibration()
+for(let i=0;i<20;i++)calibration.observe(neutral,i*33,i,{ParamMouthOpenY:0.02,ParamMouthPucker:.92})
+assert.ok(calibration.calibrate(627),'neutral calibration')
+const reference=calibration.reference
+const pose=(params,m)=>trackerPose(params,{measure:m,reference})
+const open=pose({ParamEyeLOpen:.48,ParamEyeROpen:.54,ParamMouthPucker:.92,ParamMouthOpenY:.2},neutral)
+assert.ok(open.shutL<.04&&open.shutR<.04,'relaxed eyes stay open despite misleading scores')
+assert.equal(open.open,0,'closed lip overrides incorrect jaw score')
+assert.equal(open.round,0,'closed lip gates round and pucker')
+const shut=pose({ParamEyeLOpen:.55,ParamEyeROpen:.6},measure(.008,.008))
+assert.equal(shut.shutL,1,'left visibly closed')
+assert.equal(shut.shutR,1,'right visibly closed')
+const wink=pose({ParamEyeLOpen:.6,ParamEyeROpen:.6},measure(.008,.205))
+assert.equal(wink.shutL,1);assert.ok(wink.shutR<.05,'preserve wink')
+const speaking=pose({ParamMouthOpenY:.02,ParamMouthPucker:.9},measure(.205,.205,.12))
+assert.ok(speaking.open>.35,'small visual speaking gap independent of lagging jaw score')
+const big=pose({ParamMouthOpenY:.65,ParamMouthPucker:.95},measure(.205,.205,.28,.215))
+assert.ok(big.open>.7&&big.round<.1,'wide A cannot be a full O')
+const rounded=pose({ParamMouthOpenY:.14,ParamMouthPucker:.9,ParamMouthFunnel:.9},measure(.205,.205,.12,.168))
+assert.ok(rounded.round>.10&&rounded.round>big.round,'round lip distinction')
+assert.equal(assistMouth(0,1),0,'noise cannot open sealed mouth')
+assert.equal(assistMouth(.5,0),.5,'silence cannot close a speaking mouth')
+const shutAgain=pose({ParamMouthOpenY:.8,ParamMouthPucker:1},neutral)
+assert.equal(shutAgain.open,0,'subsequent closure overrides stale input')
+assert.equal(shutAgain.round,0)
+assert.deepEqual(trackerPose({}),rest)
+console.log('PASS: geometry-based closed/open eyes, wink, sealed mouth against stale jaw, small speaking aperture, vowel A/O separation, mic non-override; values:',JSON.stringify({shut:shut.shutL,relaxed:open.shutL,speaking:speaking.open,big:big.open,rounded:rounded.round}))

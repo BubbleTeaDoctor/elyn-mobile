@@ -1,3 +1,4 @@
+import {captureExpression} from './capture.mjs'
 import {skinTurn,hairTurn,skinEdges,drops,nasalBand} from './turn.mjs'
 import {frames,frameVertex,headVertex,opticalTransform,bindHead,cardinals,rigidOffset,projectFrame} from './optics.mjs'
 // Original Dot canvas, pixels, origin top left. l/r refer to SCREEN sides.
@@ -354,15 +355,12 @@ export function makeMesh(name,rect){
  }
  return {name,data,indices,lines,nx,ny,ranges}
 }
-export function trackerPose(t){
+export function trackerPose(t,response){
  const get=(key,fallback=0)=>Number.isFinite(t['Param'+key])?t['Param'+key]:fallback
  const p={...rest,yaw:clamp(get('AngleX')/27,-1,1),pitch:clamp(get('AngleY')/19,-1,1),
  tilt:clamp(get('AngleZ')*.78,-10,10),lookX:clamp(get('EyeBallX'),-1,1),lookY:clamp(get('EyeBallY'),-1,1),
- shutL:clamp(1-get('EyeLOpen',1)),shutR:clamp(1-get('EyeROpen',1)),
  browL:clamp(get('BrowLY'),-1,1),browR:clamp(get('BrowRY'),-1,1),
- wide:clamp((Math.min(get('EyeLOpen',1),get('EyeROpen',1))-1)*3),
- open:clamp(get('MouthOpenY')*1.35),round:clamp(Math.max(get('MouthFunnel'),get('MouthPucker'))),
- smile:clamp(get('MouthForm')),body:clamp(get('BodyAngleX'),-12,12)}
+ ...captureExpression(get,response),body:clamp(get('BodyAngleX'),-12,12)}
  return p
 }
 export function demo(t){

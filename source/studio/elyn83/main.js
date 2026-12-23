@@ -3,6 +3,7 @@ import {createDefaultTrackingConfig} from '../src/types/live2d.ts'
 import {rest,stack,trackerPose,demo,automaticBlink,clamp} from './rig.mjs'
 import {followPose,startDrag,moveDrag,headMotion,secondaryMotion,inspections,advanceInterval,FOLLOW_HEAD_RANGE,clampHead,scaleHead} from './motion.mjs'
 import {init} from './render.mjs'
+import {measureFace,createCalibration,assistMouth} from './capture.mjs'
 
 const $=id=>document.getElementById(id)
 const all=selector=>Array.from(document.querySelectorAll(selector))
@@ -27,6 +28,8 @@ const eqs={neutral:{},smile:{smile:1,browL:.19,browR:.12},wink:{shutR:1,smile:.8
  closed:{shutL:1,shutR:1},surprise:{wide:1,browL:1,browR:1,open:.29},a:{open:1},o:{round:1,open:.12}}
 const face=new WebcamFaceTracker(),mic=new AudioLipSyncAnalyzer(),tracking=createDefaultTrackingConfig()
 const physics=secondaryMotion(),motor=headMotion()
+const feed=$('feed')
+let cameraCal=createCalibration(),exposure=-1
 let settings={zoom:1,mesh:false,hidden:[]},mode='demo',expression='neutral',paused=false,blink=true,
  pose={...rest},manual={...rest},follow={x:0,y:0},clock=0,lastFrame=0,lastHud=-1,render,drag=null,
  head={...rest},lastSeen=-1,source=false,connected=false,active=true,revision=0,shot='',queued=false
@@ -51,7 +54,7 @@ const instructions={
  inspect:'依次转到左右尽头并停留，最后回正。按空格可暂停。',
  corners:'依次停在左上、右上、右下、左下。空格暂停，按 8 重播。',
  sweep:'沿两条对角线往返，换向绕圈后回正。空格暂停，按 9 重播。',
- camera:'仅在本机识别。自然睁眼并正视镜头后点击校准正面。'
+ camera:'正视镜头，自然睁眼、轻合双唇，保持约半秒后点校准正面。仅在本机识别。'
 }
 let taps=0
 function releaseDrag(e){
@@ -66,7 +69,8 @@ function releaseDrag(e){
 }
 function setMode(next){
  releaseDrag()
- if(next!=='camera'){face.stop();++revision;source=false}
+ if(next!=='camera'){face.stop();++revision}
+ cameraCal=createCalibration();exposure=-1;lastSeen=-1;source=false;head={...rest}
  if(next==='manual'){clampHead(manual);const out=Object.keys(FOLLOW_HEAD_RANGE).some(k=>Math.abs(pose[k])>FOLLOW_HEAD_RANGE[k]);if(out){clampHead(pose);motor.reset()}}
  mode=next;shot='';paused=false;simTime=performance.now()
  if(mode==='demo'||inspections[mode])clock=0
@@ -158,7 +162,10 @@ function buildControls(){
  $('audio').onclick=toggleMic
  window.addEventListener('blur',()=>{releaseDrag();showOriginal(false)})
  window.addEventListener('keyup',e=>{if(e.code==='KeyC')showOriginal(false)})
- $('calibrate').onclick=()=>{if(!source)return info('请让脸部完整进入镜头后再校准。');face.calibrateNeutral(true);info('已将当前角度设为正面。')}
+ $('calibrate').onclick=()=>{
+  if(!source||!cameraCal.calibrate(performance.now()))return info('请正视镜头，自然睁眼、轻合双唇并保持半秒，再点校准。');
+  face.calibrateNeutral(true);info('已校准正面、双眼和闭唇。')
+ }
  $('stage').onclick=()=>{
    const url=new URL(location.href);url.search='?stage=1'
    window.open(url.href,'_blank','noopener')
@@ -255,13 +262,22 @@ function advance(dt,now,sample,mouthOpen){
  if(mode==='camera'){
   if(sample){
    const {params,telemetry}=face.step(tracking,{elynEyeCompensation:true})
-   if(source!==telemetry.faceDetected){source=telemetry.faceDetected;hud()}
-   if(source&&params){head=trackerPose(params);lastSeen=now}
+   if(telemetry.faceDetected&&params&&exposure!==feed.currentTime){
+    exposure=feed.currentTime
+    const measure=measureFace(face.getLandmarks(),feed.videoWidth,feed.videoHeight,tracking.mirror)
+    if(cameraCal.observe(measure,now,exposure,params))labelText($('hint'),'已自动适配双眼和闭唇。正视镜头点校准正面可进一步修正。')
+    head=trackerPose(params,{measure,reference:cameraCal.reference});lastSeen=now
+   }
+   const detected=telemetry.faceDetected&&lastSeen>=0&&now-lastSeen<300
+   if(source!==detected){source=detected;hud()}
   }
   if(lastSeen>0&&now-lastSeen<300)target={...head}
  }
  Object.assign(target,eqs[expression])
- if(mouthOpen!=null)target.open=mouthOpen
+ if(mouthOpen!=null){
+  if(mode!=='camera'||lastSeen<0||now-lastSeen>=300)target.open=mouthOpen
+  else if(!('open' in eqs[expression]))target.open=assistMouth(target.open,mouthOpen)
+ }
  const blinking=blink&&mode!=='camera'&&!pass?automaticBlink(clock):0
  target.shutL=Math.max(target.shutL,blinking)
  target.shutR=Math.max(target.shutR,blinking)
@@ -272,7 +288,8 @@ function advance(dt,now,sample,mouthOpen){
  for(const k of Object.keys(rest)){
    if(k==='sway'||k==='pendulum')continue
    if(driven&&(k==='yaw'||k==='pitch'||k==='tilt'))continue
-   const speed=k.startsWith('shut')?47:k.startsWith('look')?20:k==='open'?24:mode==='demo'?18:11
+   if(mode==='camera'&&source&&((k==='open'||k==='round')&&target[k]===0||k.startsWith('shut')&&target[k]===1)){pose[k]=target[k];continue}
+   const speed=mode==='camera'&&k.startsWith('shut')?85:mode==='camera'&&(k==='open'||k==='round')?42:k.startsWith('shut')?47:k.startsWith('look')?20:k==='open'?24:mode==='demo'?18:11
    pose[k]+=(target[k]-pose[k])*(1-Math.exp(-dt*speed))
    if(Math.abs(pose[k]-target[k])<.0001)pose[k]=target[k]
  }
