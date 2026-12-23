@@ -1,0 +1,8 @@
+{
+  "name": "elyn-83",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": { "build": "node build.mjs", "test": "node check.mjs && node ../../qa/motion-v83.mjs" },
+  "devDependencies": { "vite": "6.4.6", "@mediapipe/tasks-vision": "0.10.35", "pngjs": "7.0.0" }
+}

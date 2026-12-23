@@ -1,0 +1,1 @@
+(()=>{const u=new URL(location.href);if(!u.searchParams.has('review')){u.searchParams.set('review','1');history.replaceState(null,'',u)}document.documentElement.classList.add('mobile-app')})();

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>艾琳·维斯特 | V8.3 头肩工作台</title>
+<link rel="stylesheet" href="style.css">
+<main>
+ <section id="scene" aria-label="艾琳的实时头肩模型">
+  <canvas id="avatar" aria-label="拖动转头，滚轮缩放"></canvas>
+
+  <div class="mast"><div class="signature">ELYN <i>WESTER</i></div><span>艾琳 · 维斯特</span></div>
+  <div id="loading" role="status">正在载入银发与面部图层…</div>
+  <div class="transport">
+    <button id="pause" title="暂停或继续 · 空格">暂停</button><span class="partition"></span>
+    <button id="out" title="缩小">−</button><button id="zoom" title="切换头肩与面部特写">100%</button><button id="in" title="放大">＋</button>
+    <span class="partition"></span><button id="full" title="收起或展开控制面板 · H">沉浸</button>
+  </div>
+  <div class="live"><span id="light"></span><span id="status">正在载入</span></div>
+ </section>
+ <aside>
+  <header><h1>头肩工作台 <sub>V8.3 限幅版</sub></h1><button id="reset" title="恢复正面中性状态 · R">复位</button></header>
+  <div class="group">
+   <h2>驱动方式</h2>
+   <div id="modes" class="strip">
+    <button data-mode="demo" aria-pressed="true">演示</button><button data-mode="follow">跟随</button><button data-mode="manual">手动</button><button data-mode="camera" id="camera">面捕</button>
+   </div>
+   <p id="hint">拖动人物转头，双击回正。空格暂停。</p>
+   <div class="row"><button id="audio" aria-pressed="false">麦克风口型</button><button id="calibrate" hidden>校准正面</button><button id="blink" aria-pressed="true">自动眨眼</button></div>
+  </div>
+  <div class="group">
+   <h2>表情与口型 <small>1 – 7</small></h2>
+   <div class="express">
+    <button data-exp="neutral" aria-pressed="true">自然</button><button data-exp="smile">浅笑</button><button data-exp="wink">眨单眼</button><button data-exp="closed">闭眼</button>
+    <button data-exp="surprise">惊讶</button><button data-exp="a">张口 A</button><button data-exp="o">圆唇 O</button>
+   </div>
+  </div>
+  <div class="group">
+   <h2>头部姿态 </h2>
+   <div class="row audits">
+    <button data-mode="inspect" aria-pressed="false" title="完整转向左右并停留，再回正">左右巡检</button>
+    <button data-mode="corners" aria-pressed="false" title="依次停在左上、右上、右下、左下，再回正 · 8">四角巡检</button>
+    <button data-mode="sweep" aria-pressed="false" title="跨中线往返、换向和绕圈，再回正 · 9">对角巡检</button>
+   </div>
+   <div class="poses">
+    <button data-pose="left">向左</button><button data-pose="up">抬头</button><button data-pose="home">正面</button><button data-pose="down">低头</button><button data-pose="right">向右</button>
+   </div>
+   <div class="poses" role="group" aria-label="手动四角满行程">
+    <button data-pose="ul" title="向左并抬头至最大角度">↖ 左上</button>
+    <button data-pose="ur" title="向右并抬头至最大角度">右上 ↗</button>
+    <button data-pose="dl" title="向左并低头至最大角度">↙ 左下</button>
+    <button data-pose="dr" title="向右并低头至最大角度">右下 ↘</button>
+   </div>
+   <div id="sliders"></div>
+  </div>
+  <div class="group">
+   <h2>图层检查 <small id="count"></small></h2>
+   <div class="row switches">
+    <button data-toggle="glasses" aria-pressed="true">眼镜</button>
+    <button data-toggle="pendant" aria-pressed="true">耳坠</button>
+    <button data-toggle="fringe" aria-pressed="true">鬓发</button>
+    <button id="mesh" aria-pressed="false">网格</button>
+   </div>
+   <details><summary>单独显示或隐藏部件</summary><div id="layers"></div></details>
+  </div>
+  <footer><button id="stage">打开透明舞台 ↗</button><button id="bg" title="切换深色、浅色、透明棋盘背景">换背景</button></footer>
+  <p id="info" role="status"></p>
+  <p id="diagnosis" role="status" hidden></p>
+  <p id="timing" hidden></p>
+ </aside>
+</main>
+<video id="feed" hidden playsinline muted></video>
+<script src="art.js"></script><script src="app.js"></script>
+</html>
