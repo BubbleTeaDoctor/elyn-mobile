@@ -62,7 +62,7 @@ precision highp float;
 uniform sampler2D art0,art1,art2,art3,art4;
 uniform vec4 pose;
 uniform vec4 rect,eye,mouth,tint,skinRect,lipDetail;
-uniform vec2 ocular;
+uniform vec2 ocular,mouthBaseSpan;
 uniform float jawLine[${jawSamples}];
 uniform int mode;
 in vec2 rest;
@@ -257,16 +257,24 @@ vec2 contour(int model,float u){
 }
 vec2 lips(int form,float u,vec2 target){
   vec2 span=atlas[10*form];
-  vec2 change=contour(form,u)-target;
-  float t=clamp((rest.y-target.x)/(target.y-target.x),0.,1.);
+  // Protect the interior tooth/cavity pixels from the extra mouth-detail
+  // warps. Only the original expression morph changes the central anatomy.
+  float baseU=(rest.x-mouthBaseSpan.x)/(mouthBaseSpan.y-mouthBaseSpan.x);
+  float core=1.-smoothstep(.16,.36,abs(baseU-.5));
+  float v=mix(u,baseU,core);
+  vec2 base=contour(0,v)*max(0.,1.-dot(mouth,vec4(1.)))+
+    contour(1,v)*mouth.x+contour(2,v)*mouth.y+contour(3,v)*mouth.z+contour(4,v)*mouth.w;
+  target=mix(target,base,core);
+  vec2 change=contour(form,v)-target;
+  float t=clamp((rest.y-target.x)/max(.75,target.y-target.x),0.,1.);
   float dy=rest.y+mix(change.x,change.y,t);
   // Contact/pressure and pucker affect the painted lip thickness outside
   // the oral aperture while preserving the original texture and highlights.
   float outer=rest.y<target.x?rest.y-target.x:max(0.,rest.y-target.y);
-  float thickness=1.+.35*lipDetail.x-.24*lipDetail.y;
+  float thickness=1.+.075*lipDetail.x-.055*lipDetail.y;
   float taper=1.-smoothstep(8.,24.,abs(outer));
   dy+=outer*(thickness-1.)*taper*sin(3.14159*clamp(u,0.,1.));
-  return uv(vec2(mix(span.x,span.y,u),dy));
+  return uv(vec2(mix(span.x,span.y,v),dy));
 }
 vec4 paintMouth(){
   vec2 span=atlas[50];
@@ -287,15 +295,17 @@ vec4 openEye(vec2 p){
 // aperture coordinates; only the iris/pupil moves behind the eyelids.
 vec4 paintSclera(vec2 pt,float top,float bottom,float xc,float alpha){
  float t=clamp((pt.y-top)/max(1.,bottom-top),0.,1.);
- float corner=abs(pt.x-xc)/48.;
- vec3 lower=mode==1?vec3(.515,.451,.467):vec3(.526,.458,.467);
- vec3 shade=mix(vec3(.245,.185,.186),lower,smoothstep(0.,.69,t));
- shade*=1.-.23*smoothstep(.44,.95,corner);
- shade=mix(shade,vec3(.48,.33,.32),.28*smoothstep(.68,.97,corner));
+ float corner=abs(pt.x-xc)/49.;
+ vec3 lower=mode==1?vec3(.535,.464,.476):vec3(.538,.467,.476);
+ vec3 shade=mix(vec3(.235,.179,.184),lower,smoothstep(0.,.52,t));
+ shade*=1.-.21*smoothstep(.42,1.,corner);
+ shade=mix(shade,vec3(.47,.34,.33),.30*smoothstep(.65,.97,corner));
+ // Local diffuse illumination follows the spherical white, not a stripe.
+ shade+=vec3(.022,.018,.021)*exp(-pow((pt.x-xc)/28.,2.))*sin(3.14159*t);
  // Hand-painted tonal detail, fixed to the eye white rather than pupil.
- float grain=.007*sin(.44*pt.x+.67*pt.y)+.003*sin(1.27*pt.x-.91*pt.y);
- float reflection=.017*exp(-pow((t-.72)/.23,2.))*(1.-smoothstep(.55,.95,corner));
- shade+=vec3(grain+reflection);
+ float grain=.008*sin(.44*pt.x+.67*pt.y)+.004*sin(1.27*pt.x-.91*pt.y)+.002*sin(2.1*pt.x+1.4*pt.y);
+ float reflection=.024*exp(-pow((t-.71-.07*sin(pt.x*.09))/.22,2.))*(1.-smoothstep(.55,.95,corner));
+ float socket=.013*exp(-pow((t-.28)/.23,2.))*sin(pt.x*.16+pt.y*.21);shade+=vec3(grain+reflection+socket);
  return vec4(shade*alpha,alpha);
 }
 vec3 completeIris(vec2 q){
@@ -318,7 +328,7 @@ vec4 paintIndependentIris(vec2 pt,vec2 centre,vec2 radius,vec2 travel,float alph
  float slant=(mode==1?.095:-.095)*dx;
  float srcTop=545.+slant+.0035*dx*dx;
  float srcBottom=max(srcTop+1.,573.-.005*dx*dx+slant*.46);
- float known=smoothstep(srcTop+4.,srcTop+8.,p.y)*(1.-smoothstep(srcBottom-4.,srcBottom-1.,p.y));
+ float known=smoothstep(srcTop+4.,srcTop+8.,p.y)*(1.-smoothstep(srcBottom-4.,srcBottom-1.,p.y))*(1.-smoothstep(.72,.90,r));
  vec4 painted=openEye(p);
  vec3 rgb=mix(completeIris(q),painted.rgb/max(.001,painted.a),known);
  float a=alpha*(1.-smoothstep(.945,1.035,r));
@@ -331,14 +341,15 @@ vec4 trackedIris(vec2 pt,float top,float bottom,float closed){
  float xc=mode==1?540.:729.;
  vec2 offset=pt-centre;
  vec2 travel=(pose.w>0.?vec2(15.5,-6.1):vec2(11.5,-5.5))*eye.xy*(1.-smoothstep(.12,.78,closed));
- float upper=top+1.2-2.0*eye.w;
- float aperture=smoothstep(upper,upper+3.,pt.y)*(1.-smoothstep(bottom-2.,bottom+1.2,pt.y));
- float horizontal=1.-smoothstep(37.,45.,abs(pt.x-xc));
+ float upper=top+3.2-2.0*eye.w;
+ float aperture=smoothstep(upper,upper+1.4,pt.y)*(1.-smoothstep(bottom-.7,bottom+1.1,pt.y));
+ float horizontal=1.-smoothstep(44.,49.,abs(pt.x-xc));
  if(aperture<=0.||horizontal<=0.)return base;
  // The original neutral artwork stays exactly as painted. Away from
  // neutral, independently composite white, iris and fixed lash overlay.
- float visibility=ocular.x*ocular.y;
- float blend=visibility>0.5?smoothstep(.0,1.5,length(travel)):1.;
+ // Always use the independently painted interior, even at rest.
+ // No original eye-white texels are mixed into the aperture.
+ float blend=1.;
  vec4 white=paintSclera(pt,upper,bottom,xc,base.a)*ocular.x;
  vec4 iris=paintIndependentIris(pt,centre,radius,travel,base.a)*ocular.y;
  vec4 components=iris+white*(1.-iris.a);
@@ -395,14 +406,16 @@ float browResidue(vec2 p){
 vec4 cleanForehead(vec4 c){
  float x=rest.x,y=rest.y;
  float across=smoothstep(455.,486.,x)*(1.-smoothstep(777.,808.,x));
- float band=smoothstep(340.,365.,y)*(1.-smoothstep(432.,469.,y));
+ float band=smoothstep(385.,403.,y)*(1.-smoothstep(424.,450.,y));
  float amount=across*band;
  if(amount<=.001)return c;
- float sx=clamp(x,487.,777.);
- float sy=clamp(y+39.,430.,478.);
- // Sample the same-side forehead, retaining its subtly mottled texture.
- vec4 skin=texture(art0,uv(vec2(sx,sy)));
- c.rgb=mix(c.rgb,skin.rgb*c.a/max(.001,skin.a),amount);
+ // Symmetric local smoothing around the old join: no fixed-row
+ // resampling, no repeated or vertically stretched forehead pixels.
+ vec3 skin=c.rgb*.32;
+ skin+=.19*(texture(art0,uv(rest+vec2(0.,-7.))).rgb+texture(art0,uv(rest+vec2(0.,7.))).rgb);
+ skin+=.10*(texture(art0,uv(rest+vec2(0.,-15.))).rgb+texture(art0,uv(rest+vec2(0.,15.))).rgb);
+ skin+=.05*(texture(art0,uv(rest+vec2(0.,-23.))).rgb+texture(art0,uv(rest+vec2(0.,23.))).rgb);
+ c.rgb=mix(c.rgb,skin,amount);
  return c;
 }
 vec4 featherForeheadHair(vec4 c){
@@ -417,13 +430,20 @@ vec4 featherForeheadHair(vec4 c){
  float centre=smoothstep(562.,588.,x)*(1.-smoothstep(753.,790.,x));
  // Fully feather the central, skin-containing cut, even if the
  // particular lighting makes the skin chroma classifier uncertain.
- float weight=max(middle*skin*smoothstep(edge-36.,edge-3.,y),
-                  centre*smoothstep(edge-27.,edge-1.,y));
- if(mode==9||mode==15){
-  float lower=smoothstep(367.,398.,y)*(1.-smoothstep(435.,460.,y));
-  weight=max(weight,max(.97*middle*skin*lower,centre*smoothstep(379.,406.,y)*(1.-smoothstep(430.,452.,y))));
- }
- return c*(1.-weight);
+ // Measure the actual PNG transparency below this pixel. This removes
+ // its real irregular edge on every head pose rather than guessing a
+ // circular cut. At the lower edge the skin must go entirely transparent.
+ float below=texture(art0,uv(rest+vec2(0.,10.))).a;
+ // Match the skin colour at the existing alpha feather, rather than
+ // cutting a new geometric line across the opaque roots.
+ float seam=middle*(1.-smoothstep(450.,485.,y));
+ float edgeFade=1.-smoothstep(.08,.62,c.a);
+ float match=seam*edgeFade*max(skin,.65*centre);
+ vec4 under=texture(art1,(rest-skinRect.xy)/skinRect.zw);
+ vec3 forehead=under.rgb/max(.001,under.a);
+ c.rgb=mix(c.rgb,forehead*c.a,match);
+ float weight=seam*edgeFade*(.70*skin+.24*centre);
+ return c*(1.-clamp(weight,0.,.95));
 }
 vec4 cleanBrowBed(vec4 c){
  float amount=browResidue(rest);
@@ -594,7 +614,7 @@ export async function init(canvas,manifest,progress){
  g.linkProgram(program)
  if(!g.getProgramParameter(program,g.LINK_STATUS))throw Error(g.getProgramInfoLog(program))
  g.useProgram(program)
- const U=Object.fromEntries('pose face physical view mode rect skinRect eye mouth tint optics mounts lipDetail ocular'.split(' ').map(n=>[n,g.getUniformLocation(program,n)]))
+ const U=Object.fromEntries('pose face physical view mode rect skinRect eye mouth tint optics mounts lipDetail ocular mouthBaseSpan'.split(' ').map(n=>[n,g.getUniformLocation(program,n)]))
  U.atlas=g.getUniformLocation(program,'atlas[0]')
  const lipMap=lipAtlas()
  U.jawLine=g.getUniformLocation(program,'jawLine[0]')
@@ -639,6 +659,8 @@ export async function init(canvas,manifest,progress){
   g.uniform4fv(U.mounts,model.mounts)
   const blend=mouthWeights(p)
   g.uniform4fv(U.mouth,blend)
+  mixContours(lipMap,blend)
+  g.uniform2f(U.mouthBaseSpan,lipMap[100],lipMap[101])
   const hasDetail=['lipWidth','cornerL','cornerR','lipX','purse','lipPress','lipUpper','lipLower'].some(k=>Math.abs(p[k]??0)>.001)
   const detail=settings.trackedEyes||hasDetail?p:null
   g.uniform4f(U.lipDetail,detail?.lipPress??0,detail?.purse??0,detail?.lipUpper??0,detail?.lipLower??0)
@@ -657,7 +679,7 @@ export async function init(canvas,manifest,progress){
    if(mode===1||mode===2)g.uniform4f(U.eye,p.lookX,p.lookY,mode===1?p.shutL:p.shutR,p.wide)
    g.uniform4fv(U.rect,part.rect)
    part.images.forEach((img,i)=>bind(i,img))
-    if(mode===11||mode===10||mode===14||mode===16)bind(1,skin.images[0])
+    if(mode===11||mode===10||mode===14||mode===16||mode===18||mode===9||mode===15)bind(1,skin.images[0])
    g.bindVertexArray(part.vao)
    g.drawElements(g.TRIANGLES,count,g.UNSIGNED_SHORT,offset*2)
   }

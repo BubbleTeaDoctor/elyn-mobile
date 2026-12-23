@@ -21,9 +21,9 @@ export function mixContours(atlas,[a,b,c,d],smile=0,detail){
  // Lift and spread mouth corners independently of the open texture.
  if(smile>0){
   const extra=smile*(1-d*.45)
-  atlas[100]-=3*extra;atlas[101]+=3*extra
+  atlas[100]-=1.4*extra;atlas[101]+=1.4*extra
   for(let i=0;i<9;i++){
-   const k=102+2*i,raise=extra*8*Math.pow(Math.abs(i-4)/4,2)
+   const k=102+2*i,raise=extra*2.8*Math.pow(Math.abs(i-4)/4,3)
    atlas[k]-=raise;atlas[k+1]-=raise
   }
  }
@@ -31,8 +31,8 @@ export function mixContours(atlas,[a,b,c,d],smile=0,detail){
  // so a narrow purse or asymmetrical grin cannot invert the texture.
  if(detail){
   const c=(v,lo=-1,hi=1)=>Math.max(lo,Math.min(hi,Number.isFinite(v)?v:0))
-  const w=c(detail.lipWidth),purse=c(detail.purse,0),x=c(detail.lipX)*6
-  const width=11*w-9*purse
+  const w=c(detail.lipWidth),purse=c(detail.purse,0),x=c(detail.lipX)*1.5
+  const width=3.0*w-2.1*purse
   atlas[100]=Math.max(557,atlas[100]-width+x)
   atlas[101]=Math.min(718,atlas[101]+width+x)
   for(let i=0;i<9;i++){
@@ -40,14 +40,13 @@ export function mixContours(atlas,[a,b,c,d],smile=0,detail){
    // The symmetric smile texture already raises both corners. Additional
    // one-sided deformation is only the excess above that common smile.
    const common=Math.max(0,Math.min(c(detail.cornerL),c(detail.cornerR)))
-   const shift=-15*(l*(c(detail.cornerL)-.55*common)+r*(c(detail.cornerR)-.55*common))
+   const shift=-3.3*(l*(c(detail.cornerL)-.55*common)+r*(c(detail.cornerR)-.55*common))
    const a=atlas[k]+shift,b=atlas[k+1]+shift,mid=(a+b)/2
    const gap=Math.max(.8,b-a),active=c(detail.open,0)
    const press=c(detail.lipPress,0),upper=c(detail.lipUpper,0),lower=c(detail.lipLower,0)
-   const reduction=1-.30*press*(1-active)
-   // Upper/lower lift only exposes the already visible cavity, never
-   // generates a hole when a person is visibly pressing closed lips.
-   const lift=active*center*4*upper,drop=active*center*4*lower
+   const reduction=1-.06*press*(1-active)*(1-center)
+   // Keep the oral cavity unchanged at the centre where the teeth live.
+   const lift=active*(1-center)*.6*upper,drop=active*(1-center)*.6*lower
    atlas[k]=mid-gap*reduction*.5-lift
    atlas[k+1]=mid+gap*reduction*.5+drop
   }

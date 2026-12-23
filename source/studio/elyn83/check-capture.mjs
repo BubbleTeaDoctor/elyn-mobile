@@ -107,7 +107,7 @@ assert.ok(openSmile.open>.65&&openSmile.smile>.9,'open and smile coexist')
 const {lipAtlas,mixContours,contourAt}=await import('./lips.mjs')
 const neutralOpen=mixContours(lipAtlas(),[0,1,0,0])
 const smilingOpen=mixContours(lipAtlas(),[0,1,0,0],1)
-assert.ok(contourAt(smilingOpen,5,0)[0]<contourAt(neutralOpen,5,0)[0]-7)
+assert.ok(contourAt(smilingOpen,5,0)[0]<contourAt(neutralOpen,5,0)[0]-2.5)
 assert.deepEqual(contourAt(smilingOpen,5,.5),contourAt(neutralOpen,5,.5))
 console.log('PASS: sustained blink across slow frames, custom closed calibration, reopen, closed/open smile and independent corner lift')
 

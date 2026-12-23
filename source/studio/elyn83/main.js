@@ -34,7 +34,7 @@ const physics=secondaryMotion(),motor=headMotion()
 const feed=$('feed'),sampleIrises=createIrisSampler(feed)
 let cameraCal=createCalibration(),exposure=-1,closingTimer=0,lastFrameGap=250,eyeReadout=''
 const appleMobile=/iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
-const tuning={eyeBias:0,gazeGain:.90,gazeStability:.68,mouthGain:1.15,smileGain:1.35,ios:appleMobile}
+const tuning={eyeBias:0,gazeGain:.90,gazeStability:.68,mouthGain:1.0,smileGain:1.0,ios:appleMobile}
 const faceHold=()=>Math.max(1800,Math.min(3000,lastFrameGap*3+200))
 let settings={zoom:1,mesh:false,hidden:[]},mode='demo',expression='neutral',paused=false,blink=true,
  pose={...rest},manual={...rest},follow={x:0,y:0},clock=0,lastFrame=0,lastHud=-1,render,drag=null,
