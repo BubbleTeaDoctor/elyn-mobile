@@ -395,10 +395,14 @@ float browCentre(vec2 p){
 float browResidue(vec2 p){
  bool right=p.x>627.;
  float x=right?1254.-p.x:p.x;
- float span=smoothstep(456.,480.,x)*(1.-smoothstep(609.,625.,x));
+ // The erased brows left wide, blurred shadows on the face itself.
+ // Taper into the glabella as one continuous field, not two isolated
+ // patches. Eye/lash texture supplies the actual orbital shading.
+ float span=smoothstep(448.,477.,x)*(1.-smoothstep(608.,640.,x));
  float centre=browCentre(p);
- // The dark diffuse shadow is wider than the visible brow hairs.
- return span*(1.-smoothstep(17.,30.,abs(p.y-centre)));
+ float above=1.-smoothstep(20.,43.,centre-p.y);
+ float below=1.-smoothstep(30.,53.,p.y-centre);
+ return span*above*below;
 }
 // The upper face extension and the painted skin under the hairline
 // are separate pieces. Continue the real forehead shading upward and
@@ -451,12 +455,15 @@ vec4 cleanBrowBed(vec4 c){
  float centre=browCentre(rest);
  // Transfer real two-dimensional skin texture instead of interpolating
  // fixed scanlines; those produced vertical streaks beneath the brows.
- float sx=clamp(rest.x,516.,745.)+.20*(rest.x-clamp(rest.x,516.,745.));
- float sy=clamp(rest.y-67.,432.,482.);
+ float sx=clamp(rest.x,510.,756.)+.30*(rest.x-clamp(rest.x,510.,756.));
+ float sy=clamp(rest.y-66.,413.,490.);
  vec4 sampleSkin=texture(art0,uv(vec2(sx,sy)));
- float shade=1.-.11*smoothstep(centre,centre+24.,rest.y);
- vec3 skin=sampleSkin.rgb/max(sampleSkin.a,.001)*c.a*shade;
- c.rgb=mix(c.rgb,skin,amount);
+ vec3 skin=sampleSkin.rgb/max(sampleSkin.a,.001)*c.a;
+ // Repair only the artificial darkness; never paint a darker patch
+ // next to the intact brow bridge. Preserve the original skin there.
+ float lift=max(0.,dot(skin-c.rgb,vec3(.299,.587,.114)));
+ float repair=amount*smoothstep(.004,.055,lift);
+ c.rgb=mix(c.rgb,skin,repair);
  return c;
 }
 // Turn the painted eyebrow patch into a hair-only layer. Its skin skirt
