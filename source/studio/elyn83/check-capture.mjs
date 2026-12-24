@@ -87,6 +87,7 @@ console.log('PASS: geometry-based closed/open eyes, wink, sealed mouth against s
 const slow=createCalibration()
 for(let i=0;i<5;i++)slow.observe({...neutral,blinkL:.1,blinkR:.1,rawSmile:.05},i*450,i,{ParamMouthForm:0})
 assert.ok(slow.calibrate(1900),'slow neutral calibration')
+assert.ok(slow.beginClosed(2200))
 let prev=rest
 for(let i=0;i<8;i++){
  const m={...measure(.113,.113),blinkL:i===0?.97:.23,blinkR:i===0?.97:.23}
@@ -151,8 +152,9 @@ for(let i=0;i<6;i++)phone.observe({...neutral,blinkL:.10,blinkR:.12},i*90,i,{Par
 assert.ok(phone.calibrate(470))
 let phonePrevious=rest
 const weakClosed={...measure(.184,.184),blinkL:.48,blinkR:.50}
-for(let i=0;i<6;i++)phone.observe(weakClosed,900+i*160,i+10)
-assert.ok(phone.calibrateClosed(1750),'closed calibration accepts a clear raw blink even with nearly open landmark gap')
+assert.ok(phone.beginClosed(800))
+for(let i=0;i<10;i++)phone.observe(weakClosed,900+i*300,i+10)
+assert.ok(phone.calibrateClosed(3800),'closed calibration accepts a clear raw blink even with nearly open landmark gap')
 for(let i=0;i<10;i++){
  phonePrevious=trackerPose({ParamEyeLOpen:1,ParamEyeROpen:1},{measure:weakClosed,reference:phone.reference,previous:phonePrevious,ios:true})
  assert.equal(phonePrevious.shutL,1);assert.equal(phonePrevious.shutR,1)
@@ -174,3 +176,64 @@ assert.ok(stable.lookX>.8&&stable.lookY<-.75)
 for(let i=0;i<15;i++)stable=stabilizeGaze({lookX:0,lookY:0},stable,.68)
 assert.ok(Math.abs(stable.lookX)<.12&&Math.abs(stable.lookY)<.12)
 console.log('PASS: 120 small fixation jitters rejected; deliberate glance preserved')
+
+// Do not accept a single late squint, one full blink, stale frames, repeated
+// exposure, or reopening as a successful multi-second calibration.
+const openSample={...neutral,blinkL:.06,blinkR:.06}
+const closedSample={...measure(.113,.113),blinkL:.40,blinkR:.40}
+function calScenario(frames){
+ const c=createCalibration()
+ for(let i=0;i<12;i++)c.observe(openSample,i*65,i)
+ assert.ok(c.calibrate(720));assert.ok(c.beginClosed(1000))
+ for(const [i,[time,m,frame,params]] of frames.entries())c.observe(m,time,frame??i+20,params)
+ return {ok:c.calibrateClosed(4000),ref:c.reference}
+}
+const opens=Array.from({length:29},(_,i)=>[1000+i*100,openSample])
+for(const m of [{...openSample,eyeL:.180,eyeR:.180},closedSample])
+ assert.equal(calScenario([...opens,[3900,m]]).ok,false,'reject single late squint or blink')
+assert.equal(calScenario([[1250,closedSample],[1700,closedSample],[2050,closedSample]]).ok,false,'reject stale face')
+assert.equal(calScenario([[1200,closedSample,20],[2200,closedSample,20],[3200,closedSample,20]]).ok,false,'reject duplicate exposures')
+assert.equal(calScenario([[1200,closedSample],[2200,closedSample],[3200,closedSample],[3900,openSample]]).ok,false,'reject reopened eyes')
+assert.equal(calScenario([[1200,closedSample,20,{ParamAngleX:35}],[2200,closedSample,21,{ParamAngleX:35}],[3200,closedSample,22,{ParamAngleX:35}]]).ok,false,'reject angled calibration')
+assert.equal(calScenario([[1200,closedSample],[2200,closedSample],[3200,closedSample]]).ok,true,'held closure at 1 fps')
+console.log('PASS: real closed-calibration window, transient squint/duplicate/stale/angled samples rejected')
+
+// Large rotation: synthesize the far eye's squeezed width, erroneous iris,
+// and false blink; test both mirrored sides and recovery at frontal gaze.
+const sideReference={...gcal.reference,rawLookX:0,rawLookY:0,blinkL:.06,blinkR:.06}
+for(const hidden of ['L','R']){
+ const near=hidden==='L'?'R':'L'
+ const turned={...base,rawLookX:.8,rawLookY:-.7,blinkL:.06,blinkR:.06}
+ turned['span'+hidden]=sideReference['span'+hidden]*.34
+ turned['eye'+hidden]=.012
+ turned['blink'+hidden]=.92
+ turned['iris'+hidden+'X']=(sideReference['iris'+hidden+'X']??0)+.39
+ turned['iris'+hidden+'Y']=(sideReference['iris'+hidden+'Y']??0)-.27
+ const params={ParamAngleX:hidden==='L'?30:-30,ParamEyeLOpen:.9,ParamEyeROpen:.9}
+ let hold=rest
+ for(let i=0;i<30;i++){
+  hold=trackerPose(params,{reference:sideReference,measure:turned,previous:hold,ios:true})
+  assert.ok(hold.shutL<.10&&hold.shutR<.10,'occluded far eye cannot falsely close')
+  assert.ok(Math.abs(hold.lookX)<.10&&Math.abs(hold.lookY)<.10,'false far eye cannot throw gaze')
+ }
+ const realClose={...turned,['eye'+near]:.006,['blink'+near]:.94}
+ const real=trackerPose(params,{reference:sideReference,measure:realClose,previous:hold,ios:true})
+ assert.equal(real.shutL,1);assert.equal(real.shutR,1)
+ const realOpen=trackerPose(params,{reference:sideReference,measure:turned,previous:real,ios:true})
+ assert.ok(realOpen.shutL<.1&&realOpen.shutR<.1,'reopen while turned')
+ const intentional={...turned,rawLookX:.65,rawLookY:0,['iris'+near+'X']:sideReference['iris'+near+'X']+.13}
+ const glance=trackerPose(params,{reference:sideReference,measure:intentional,previous:realOpen,ios:true})
+ assert.ok(glance.lookX>.65,'visible eye and score agree on real glance')
+ const back=trackerPose({ParamAngleX:0,ParamEyeLOpen:1,ParamEyeROpen:1},{reference:sideReference,measure:{...base,rawLookX:0,rawLookY:0,blinkL:.06,blinkR:.06},previous:glance,ios:true})
+ assert.ok(Math.abs(back.lookX)<.12&&back.shutL===0&&back.shutR===0,'recover on frontal return')
+}
+console.log('PASS: mirrored far-eye occlusion, false gaze rejected, deliberate glance & closure/reopen, frontal recovery')
+const tiltedCal=createCalibration()
+for(let i=0;i<12;i++)tiltedCal.observe(openSample,i*65,i,{ParamAngleY:-26})
+assert.ok(tiltedCal.calibrate(720))
+assert.equal(tiltedCal.reference.angleY,-26)
+tiltedCal.resetPoseReference()
+assert.equal(tiltedCal.reference.angleY,0)
+assert.ok(tiltedCal.beginClosed(1000))
+for(let i=0;i<3;i++)tiltedCal.observe(closedSample,1200+i*1000,i+20,{ParamAngleY:0})
+assert.ok(tiltedCal.calibrateClosed(4000),'camera neutral reset changes reference coordinates')

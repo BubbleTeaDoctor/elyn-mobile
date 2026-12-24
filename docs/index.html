@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="elyn-build" content="11">
 <meta name="theme-color" content="#171417">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -25,13 +26,13 @@
   <div class="live"><span id="light"></span><span id="status">正在载入</span></div>
  </section>
  <aside>
-  <header><h1>头肩工作台 <sub>V8.3 Mobile · 眉底重建版</sub></h1><button id="reset" title="恢复正面中性状态 · R">复位</button></header>
+  <header><h1>头肩工作台 <sub>V8.3 Mobile · 转头眼部稳定版</sub></h1><button id="reset" title="恢复正面中性状态 · R">复位</button></header>
   <div class="group">
    <h2>驱动方式</h2>
    <div id="modes" class="strip">
     <button data-mode="demo" aria-pressed="true">演示</button><button data-mode="follow">跟随</button><button data-mode="manual">手动</button><button data-mode="camera" id="camera">面捕</button>
    </div>
-   <div class="mobile-install" role="status"><span id="mobile-cache">正在准备离线资源…</span><button id="install-mobile" hidden>安装到桌面</button></div><p id="hint">拖动人物转头，双击回正。空格暂停。</p>
+   <div class="mobile-install" role="status"><span id="mobile-cache">正在准备离线资源…</span><button id="reload-mobile" hidden>更新到新版</button><button id="install-mobile" hidden>安装到桌面</button></div><p id="hint">拖动人物转头，双击回正。空格暂停。</p>
    <div class="row"><button id="audio" aria-pressed="false">麦克风口型</button><button id="calibrate" hidden>校准正面</button><button id="blink" aria-pressed="true">自动眨眼</button></div>
    <details id="face-tuning" hidden><summary>面捕灵敏度与闭眼校准</summary><div id="capture-controls"></div><label class="ios-eye"><input type="checkbox" id="ios-eye-mode"> iPhone 闭眼识别增强</label>
     <div class="row"><button id="calibrate-closed">闭眼校准（3秒）</button></div>
@@ -83,6 +84,6 @@
  </aside>
 </main>
 <video id="feed" hidden playsinline muted></video>
-<script src="art.js"></script><script src="app.js?v=10"></script>
+<script src="art.js"></script><script src="app.js?v=11"></script>
 <script src="mobile-install.js"></script>
 </html>

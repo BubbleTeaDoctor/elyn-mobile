@@ -141,6 +141,7 @@ function buildControls(){
  }
  $('calibrate-closed').onclick=()=>{
   if(mode!=='camera'||!source)return info('请先连接面捕并校准正面。')
+  if(!cameraCal.beginClosed(performance.now()))return info('请先校准正面，自然睁眼后再试。')
   const button=$('calibrate-closed');button.disabled=true
   labelText($('capture-calibration-status'),'现在闭上双眼并保持三秒钟。')
   clearTimeout(closingTimer)
@@ -194,7 +195,7 @@ function buildControls(){
  window.addEventListener('keyup',e=>{if(e.code==='KeyC')showOriginal(false)})
  $('calibrate').onclick=()=>{
   if(!source||!cameraCal.calibrate(performance.now()))return info('请正视镜头，自然睁眼、轻合双唇并保持半秒，再点校准。');
-  face.calibrateNeutral(true);info('已校准正面、双眼和闭唇。')
+  face.calibrateNeutral(true);cameraCal.resetPoseReference();info('已校准正面、双眼和闭唇。')
  }
  $('stage').onclick=()=>{
    const url=new URL(location.href);url.search='?stage=1'
