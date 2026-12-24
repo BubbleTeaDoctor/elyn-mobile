@@ -393,16 +393,13 @@ float browCentre(vec2 p){
   return (right?509.5:510.)+.00325*d*d+.018*d;
 }
 float browResidue(vec2 p){
- bool right=p.x>627.;
- float x=right?1254.-p.x:p.x;
- // The erased brows left wide, blurred shadows on the face itself.
- // Taper into the glabella as one continuous field, not two isolated
- // patches. Eye/lash texture supplies the actual orbital shading.
- float span=smoothstep(448.,477.,x)*(1.-smoothstep(608.,640.,x));
- float centre=browCentre(p);
- float above=1.-smoothstep(20.,43.,centre-p.y);
- float below=1.-smoothstep(30.,53.,p.y-centre);
- return span*above*below;
+ // One continuous skin repair field spanning both old brows and their
+ // blurred backing, including the skin above the brows when they lower.
+ // No separate brow-shaped patch boundaries in the glabella.
+ float span=smoothstep(440.,482.,p.x)*(1.-smoothstep(785.,827.,p.x));
+ float upper=smoothstep(460.,493.,p.y);
+ float lower=1.-smoothstep(536.,568.,p.y);
+ return span*upper*lower;
 }
 // The upper face extension and the painted skin under the hairline
 // are separate pieces. Continue the real forehead shading upward and
@@ -452,18 +449,14 @@ vec4 featherForeheadHair(vec4 c){
 vec4 cleanBrowBed(vec4 c){
  float amount=browResidue(rest);
  if(amount<.001)return c;
- float centre=browCentre(rest);
- // Transfer real two-dimensional skin texture instead of interpolating
- // fixed scanlines; those produced vertical streaks beneath the brows.
- float sx=clamp(rest.x,510.,756.)+.30*(rest.x-clamp(rest.x,510.,756.));
- float sy=clamp(rest.y-66.,413.,490.);
+ // Reconstruct one complete forehead-to-eye skin plane using the clean
+ // painted forehead. Replace the old brow shadow, not just its dark hairs.
+ // The wide boundary blends both brightness and colour continuously.
+ float sx=627.+.76*(rest.x-627.);
+ float sy=430.+.53*(rest.y-460.);
  vec4 sampleSkin=texture(art0,uv(vec2(sx,sy)));
- vec3 skin=sampleSkin.rgb/max(sampleSkin.a,.001)*c.a;
- // Repair only the artificial darkness; never paint a darker patch
- // next to the intact brow bridge. Preserve the original skin there.
- float lift=max(0.,dot(skin-c.rgb,vec3(.299,.587,.114)));
- float repair=amount*smoothstep(.004,.055,lift);
- c.rgb=mix(c.rgb,skin,repair);
+ vec3 skin=sampleSkin.rgb/max(.001,sampleSkin.a)*c.a;
+ c.rgb=mix(c.rgb,skin,amount);
  return c;
 }
 // Turn the painted eyebrow patch into a hair-only layer. Its skin skirt
@@ -488,16 +481,14 @@ void main(){
   else c=texture(art0,uv(rest));
   if(mode==10)c=cleanBrowBed(cleanForehead(c));
   if(mode==18||mode==9||mode==15)c=featherForeheadHair(c);
-  // Cut off the whole top of the eye patch above the eyelid. The eye PNGs
-  // (including the wide and blink variants) include an overlapping original
-  // eyebrow, not merely a narrow line; clearing its entire upper strip
-  // prevents it from reappearing when the separately moving brow rises.
+  // The upper eye texture is also a cropped painting of the old face,
+  // including old brow shadows. Fade out that skin skirt against the
+  // repaired face, stopping before the actual lash edge.
   if(mode==1||mode==2){
-    float x=rest.x>627.?1254.-rest.x:rest.x;
-    float span=smoothstep(450.,477.,x)*(1.-smoothstep(614.,629.,x));
-    float top=browCentre(rest)+16.;
-    float cover=span*(1.-smoothstep(top-2.,top+7.,rest.y));
-    c*=1.-cover;
+    float dx=rest.x-(mode==1?540.:729.);
+    float top=545.+(mode==1?.095:-.095)*dx+.0035*dx*dx;
+    float keep=smoothstep(top-29.,top-9.,rest.y);
+    c*=keep;
   }
   // The isolated movable eyebrow is composited after the eye. Trim its
   // lower skin skirt so it cannot cover lashes or create another shadow.
